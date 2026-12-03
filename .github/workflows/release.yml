@@ -57,9 +57,10 @@ jobs:
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Install Qt
-        uses: jurplel/install-qt-action@a9c63c7c123f3069cff414e7e482d95dfa9d8125 # v4.4.1
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
-          version: '6.8.1'
+          # Qt 6.12 stáhnout nejde: aqtinstall 3.3 nenajde jeho modul PDF.
+          version: '6.11.3'
           modules: 'qtpdf qtmultimedia'
           cache: true
 
@@ -94,7 +95,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          choco install innosetup -y --no-progress
+          choco install innosetup --version=6.7.1 --allow-downgrade -y --no-progress
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" `
               /DAppVersion=$env:VERSION `
               /DSourceDir=..\dist\PictureViewer `
@@ -137,7 +138,9 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Install Qt
-        run: brew install qt
+        run: |
+          brew install qt
+          brew list --versions qtbase qt
 
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix qt)"

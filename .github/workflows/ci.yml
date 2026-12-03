@@ -24,10 +24,13 @@ jobs:
         with:
           persist-credentials: false
 
-      # Homebrew Qt (stejný zdroj jako při vývoji, vždy aktuální). Předsestavené
+      # Homebrew Qt (stejný zdroj jako při vývoji, vždy aktuální; verzi Homebrew
+      # připnout neumí, proto se vypisuje do logu). Předsestavené
       # Qt 6.8.1 z aqt na nejnovějším SDK nelinkuje (chybí framework AGL).
       - name: Install Qt
-        run: brew install qt
+        run: |
+          brew install qt
+          brew list --versions qtbase qt
 
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix qt)"
@@ -91,9 +94,10 @@ jobs:
       # Qt 6 včetně modulu PDF (qtpdf). Concurrent/Network/Widgets/Test jsou
       # součástí základní instalace.
       - name: Install Qt
-        uses: jurplel/install-qt-action@a9c63c7c123f3069cff414e7e482d95dfa9d8125 # v4.4.1
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
-          version: '6.8.1'
+          # Qt 6.12 stáhnout nejde: aqtinstall 3.3 nenajde jeho modul PDF.
+          version: '6.11.3'
           modules: 'qtpdf qtmultimedia'
           cache: true
 
