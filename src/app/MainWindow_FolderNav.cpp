@@ -3,6 +3,7 @@
 // QPushButton must be included BEFORE MainWindow.hpp to satisfy the
 // elaborated-type-specifier "class QPushButton*" in the MainWindow class body.
 #include <QPushButton>
+#include "core/DisplayName.hpp"
 #include "app/MainWindow.hpp"
 
 #include "app/SettingsManager.hpp"
@@ -217,7 +218,7 @@ void MainWindow::updateFolderNavButton(QPushButton *button, const QString &arrow
     }
 
     button->setText(QStringLiteral("%1 %2 (%3)").arg(arrow, result.name).arg(result.count));
-    button->setToolTip(result.path);
+    button->setToolTip(shownName(result.path));
     button->setEnabled(true);
 }
 

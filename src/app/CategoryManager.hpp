@@ -50,6 +50,9 @@ public:
 
     // Přepíše cestu obrázku v přiřazeních — volat při přejmenování/přesunu
     // souboru, jinak štítky zůstanou u staré (mrtvé) cesty.
+    // Smazaná složka: štítky všech souborů v ní (nové soubory na stejných
+    // cestách je nesmí zdědit).
+    void unassignFolder(const QString &folderPath);
     void renameImagePath(const QString &oldPath, const QString &newPath);
 
     // Vrátí kategorie přiřazené obrázku

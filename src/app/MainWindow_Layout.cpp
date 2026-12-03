@@ -1,6 +1,7 @@
 // MainWindow_Layout.cpp — layout switching, dock, fullscreen, overlay toolbar
 // QPushButton must be included BEFORE MainWindow.hpp to resolve the
 // elaborated-type-specifier "class QPushButton*" in the MainWindow class body.
+#include "app/DocumentView.hpp"
 #include <QPushButton>
 #include "app/MainWindow.hpp"
 
@@ -16,6 +17,8 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QCursor>
+#include <QPainterPath>
 #include <QWidget>
 
 namespace pictureviewer {
@@ -23,15 +26,18 @@ namespace pictureviewer {
 void MainWindow::setupDock()
 {
     auto *dock = new QDockWidget(tr("Náhledy"), this);
+    dock->setObjectName(QStringLiteral("thumbnailDock"));
     dock->setWidget(m_thumbnailPanel);
     dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetClosable);
     addDockWidget(Qt::LeftDockWidgetArea, dock);
     m_thumbnailDock = dock;
     m_togglePanelAction = dock->toggleViewAction();
     m_togglePanelAction->setText(tr("Panel náhledů"));
+    m_togglePanelAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+T")));
 
     m_metadataPanel = new MetadataPanel(this);
     m_metadataDock = new QDockWidget(tr("Informace"), this);
+    m_metadataDock->setObjectName(QStringLiteral("metadataDock"));
     m_metadataDock->setWidget(m_metadataPanel);
     m_metadataDock->setFeatures(QDockWidget::DockWidgetMovable);
     addDockWidget(Qt::RightDockWidgetArea, m_metadataDock);
@@ -40,6 +46,11 @@ void MainWindow::setupDock()
 
 void MainWindow::applyUiLayout(UiLayout layout)
 {
+    // Jiný vzhled mění obsah středu — video by hrálo dál skryté. (Návrat z celé
+    // obrazovky volá se stejným vzhledem a video si obnoví sám.)
+    if (layout != m_uiLayout) {
+        stopVideoIfPlaying();
+    }
     if (m_galleryGridActive) {
         leaveGalleryGrid();
     }
@@ -102,6 +113,7 @@ void MainWindow::enterGalleryGrid()
     m_centralStack->addWidget(m_thumbnailPanel);
     m_centralStack->setCurrentWidget(m_thumbnailPanel);
     m_galleryGridActive = true;
+    m_togglePanelAction->setEnabled(false);   // panel je teď uprostřed, dok je prázdný
 }
 
 void MainWindow::leaveGalleryGrid()
@@ -109,9 +121,13 @@ void MainWindow::leaveGalleryGrid()
     if (!m_galleryGridActive) {
         return;
     }
+    m_togglePanelAction->setEnabled(true);
     m_thumbnailDock->setWidget(m_thumbnailPanel);
     m_centralStack->removeWidget(m_thumbnailPanel);
-    m_centralStack->setCurrentWidget(m_imageView);
+    // Zobrazený dokument zůstává i v jiném vzhledu.
+    m_centralStack->setCurrentWidget(m_contentKind == contentstate::ContentKind::Document
+                                         ? static_cast<QWidget *>(m_documentView)
+                                         : static_cast<QWidget *>(m_imageView));
     m_galleryGridActive = false;
 }
 
@@ -159,6 +175,26 @@ void MainWindow::setupOverlayToolbar()
     m_overlayHideTimer->setSingleShot(true);
     m_overlayHideTimer->setInterval(2500);
     connect(m_overlayHideTimer, &QTimer::timeout, m_overlayToolbar, &QWidget::hide);
+
+#ifdef Q_OS_MACOS
+    // Quick Look a webový náhled jsou nativní pohledy: pohyb myši nad nimi do Qt
+    // nedorazí a obyčejný widget by zůstal pod nimi. Lišta je proto také nativní
+    // a poloha myši se nad dokumentem hlídá dotazem.
+    m_overlayToolbar->setAttribute(Qt::WA_DontCreateNativeAncestors);
+    m_overlayToolbar->setAttribute(Qt::WA_NativeWindow);
+    auto *mouseWatch = new QTimer(this);
+    mouseWatch->setInterval(200);
+    connect(mouseWatch, &QTimer::timeout, this, [this, last = QPoint()]() mutable {
+        const QPoint position = QCursor::pos();
+        const bool moved = position != std::exchange(last, position);
+        if (moved && m_uiLayout == UiLayout::Immersive && isActiveWindow()
+            && m_centralStack->currentWidget() == m_documentView
+            && m_documentView->rect().contains(m_documentView->mapFromGlobal(position))) {
+            showOverlayToolbar();
+        }
+    });
+    mouseWatch->start();
+#endif
 }
 
 void MainWindow::positionOverlayToolbar()
@@ -167,6 +203,12 @@ void MainWindow::positionOverlayToolbar()
     const int x = (width() - m_overlayToolbar->width()) / 2;
     const int y = height() - m_overlayToolbar->height() - 24;
     m_overlayToolbar->move(x, y);
+#ifdef Q_OS_MACOS
+    // Nativní pohled zaoblení ze stylu neprůhledně vyplní — rohy se oříznou maskou.
+    QPainterPath outline;
+    outline.addRoundedRect(m_overlayToolbar->rect(), 22, 22);
+    m_overlayToolbar->setMask(QRegion(outline.toFillPolygon().toPolygon()));
+#endif
 }
 
 void MainWindow::showOverlayToolbar()

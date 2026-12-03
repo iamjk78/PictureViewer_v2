@@ -37,6 +37,7 @@ MetadataPanel::MetadataPanel(QWidget *parent)
 
     m_nameLabel->setStyleSheet("color: #e8e6df; font-weight: bold;");
     m_nameLabel->setWordWrap(true);
+    m_nameLabel->setTextFormat(Qt::PlainText);   // název souboru není HTML
 
     auto *separator = new QFrame(this);
     separator->setFrameShape(QFrame::HLine);

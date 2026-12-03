@@ -1,7 +1,9 @@
 #include "app/VideoPlayer.hpp"
+#include "core/DisplayName.hpp"
 
 #include "app/SettingsManager.hpp"
 
+#include "core/DiagLog.hpp"
 #include <QAudioOutput>
 #include <QFileInfo>
 #include <QMediaMetaData>
@@ -39,6 +41,8 @@ VideoPlayer::VideoPlayer(SettingsManager *settings, QWidget *parent)
 
     m_view = new QGraphicsView(m_scene, this);
     m_view->setFrameShape(QFrame::NoFrame);
+    // Jinak po kliknutí do videa spolkne šipky na posun (skrytými) posuvníky.
+    m_view->setFocusPolicy(Qt::NoFocus);
     m_view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_view->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_view->setRenderHint(QPainter::Antialiasing, false);
@@ -73,7 +77,7 @@ VideoPlayer::VideoPlayer(SettingsManager *settings, QWidget *parent)
         stopPlayback();
         emit playbackError(
             tr("Video se nepodařilo načíst (%1) — soubor může být poškozený.")
-                .arg(QFileInfo(m_currentPath).fileName()));
+                .arg(shownName(QFileInfo(m_currentPath).fileName())));
     });
 
     // ── Overlay pro stav bufferu ──────────────────────────────────────────────
@@ -103,9 +107,9 @@ VideoPlayer::VideoPlayer(SettingsManager *settings, QWidget *parent)
     }
 
     stopBtn->setToolTip(tr("Zastavit (Esc)"));
-    seekBackBtn->setToolTip(tr("−10 % délky (←)"));
+    seekBackBtn->setToolTip(tr("−10 s (klávesa ← posouvá o 10 % délky)"));
     m_playPauseBtn->setToolTip(tr("Přehrát / Pauza (Mezerník)"));
-    seekFwdBtn->setToolTip(tr("+10 % délky (→)"));
+    seekFwdBtn->setToolTip(tr("+10 s (klávesa → posouvá o 10 % délky)"));
 
     // Seek slider
     m_seekSlider = new QSlider(Qt::Horizontal, this);
@@ -274,8 +278,12 @@ void VideoPlayer::recreatePlayer()
     connect(m_player, &QMediaPlayer::positionChanged, this, &VideoPlayer::onPositionChanged);
     connect(m_player, &QMediaPlayer::durationChanged, this, &VideoPlayer::onDurationChanged);
     connect(m_player, &QMediaPlayer::errorOccurred, this,
-            [this](QMediaPlayer::Error /*e*/, const QString & /*msg*/) {
-                if (m_playAttempt < MaxPlayAttempts) {
+            [this](QMediaPlayer::Error error, const QString &message) {
+                diag::log(QStringLiteral("video %1: chyba %2: %3")
+                              .arg(shownName(QFileInfo(m_currentPath).fileName()))
+                              .arg(static_cast<int>(error)).arg(message));
+                // Nepodporovaný formát se opakováním nespraví.
+                if (error != QMediaPlayer::FormatError && m_playAttempt < MaxPlayAttempts) {
                     m_playAttempt++;
                     m_loadTimeoutTimer->stop();
                     m_bufferOverlay->hide();
@@ -292,8 +300,8 @@ void VideoPlayer::recreatePlayer()
                     stopPlayback();
                     const QString name = QFileInfo(m_currentPath).fileName();
                     emit playbackError(
-                        tr("Video %1 se nepodařilo načíst ani po %2 pokusech.")
-                            .arg(name).arg(MaxPlayAttempts));
+                        tr("Video %1 se nepodařilo přehrát: %2")
+                            .arg(shownName(name), message.isEmpty() ? tr("neznámá chyba") : message));
                 }
             });
 

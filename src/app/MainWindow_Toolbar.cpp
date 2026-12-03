@@ -2,6 +2,7 @@
 // QPushButton must be included BEFORE MainWindow.hpp to resolve the
 // elaborated-type-specifier "class QPushButton*" in the MainWindow class body.
 #include "app/ToolbarUtil.hpp"
+#include "core/DisplayName.hpp"
 #include <QPushButton>
 #include "app/MainWindow.hpp"
 
@@ -9,6 +10,7 @@
 #include "app/PredefinedColors.hpp"
 #include "app/ScreenCapture.hpp"
 #include "app/SettingsManager.hpp"
+#include "core/CloudFile.hpp"
 #include "core/ImageFormats.hpp"
 #include "app/SlideshowController.hpp"
 #include "app/ThumbnailPanel.hpp"
@@ -159,6 +161,7 @@ void MainWindow::setupToolbar()
         auto *action = sortMenu->addAction(entry.label);
         action->setCheckable(true);
         action->setChecked(entry.key == savedSortKey);
+        action->setObjectName(QStringLiteral("sortKey:%1").arg(entry.key));
         sortKeyGroup->addAction(action);
         const int key = entry.key;
         connect(action, &QAction::triggered, this, [this, key] {
@@ -181,6 +184,7 @@ void MainWindow::setupToolbar()
         auto *action = sortMenu->addAction(entry.label);
         action->setCheckable(true);
         action->setChecked(entry.asc == ascending);
+        action->setObjectName(QStringLiteral("sortAsc:%1").arg(entry.asc ? 1 : 0));
         sortOrderGroup->addAction(action);
         const bool asc = entry.asc;
         connect(action, &QAction::triggered, this, [this, asc] {
@@ -203,6 +207,10 @@ void MainWindow::setupToolbar()
     m_rotateRightAction->setToolTip(tr("Otočit doprava (])"));
     m_rotateRightAction->setShortcut(QKeySequence(Qt::Key_BracketRight));
     connect(m_rotateRightAction, &QAction::triggered, this, &MainWindow::onRotateRight);
+
+    // Zkratka akce jen na skrytém toolbaru neplatí (fullscreen, Imerzivní vzhled).
+    addActions({m_openFolderAction, m_openFileAction, m_reloadFolderAction,
+                m_rotateLeftAction, m_rotateRightAction});
 
     m_renameImageAction->setIcon(QIcon(QStringLiteral(":/icons/icon_rename.png")));
     m_renameImageAction->setToolTip(tr("Přejmenovat obrázek (R)"));
@@ -474,6 +482,7 @@ void MainWindow::addFullscreenPinAction(QToolBar *toolbar, const QString &toolba
     static const QIcon pinIconOn  = QIcon(QStringLiteral(":/icons/pin_green.png"));
 
     QAction *pinAction = new QAction(this);
+    pinAction->setObjectName(QStringLiteral("pin:") + toolbarId);
     pinAction->setCheckable(true);
     pinAction->setToolTip(tr("Ponechat viditelné i v režimu celé obrazovky"));
     const bool pinned = m_settingsManager->toolbarPinnedFullscreen(toolbarId);
@@ -553,7 +562,7 @@ void MainWindow::refreshFavoriteButtons()
 
         QPushButton *btn = new QPushButton(displayName);
         btn->setFlat(false);
-        btn->setToolTip(path);
+        btn->setToolTip(shownName(path));
 
         QColor color(colorHex);
         QString textColor = color.lightness() > 128 ? "#000000" : "#FFFFFF";
@@ -686,7 +695,7 @@ void MainWindow::updateFavoritesMenu()
         }
 
         QAction *folderAction = favMenu->addAction(displayName);
-        folderAction->setToolTip(path);
+        folderAction->setToolTip(shownName(path));
 
         connect(folderAction, &QAction::triggered, this, [this, path] {
             loadFolder(path);
@@ -856,13 +865,23 @@ void MainWindow::onPlayVideo()
 
     const QString imagePath = m_imagePaths.at(m_currentIndex);
     QString videoPath;
+    // Video "se stejným názvem" patří jen k obrázkům, ne k dokumentům.
+    if (isViewableDocument(QStringLiteral(".") + QFileInfo(imagePath).suffix())) {
+        return;
+    }
 
     if (!VideoPlayer::findVideoFile(imagePath, videoPath)) {
         m_statusLabel->setText(tr("Video se stejným názvem neexistuje."));
         return;
     }
 
+    if (isCloudOnly(videoPath)) {
+        m_statusLabel->setText(tr("Video je jen v cloudu — nejdřív ho stáhněte."));
+        return;
+    }
+
     disableImageBrowsing();
+    suspendVideoThumbnails();   // dva QMediaPlayery naráz umí na macOS spadnout
     m_centralStack->setCurrentWidget(m_videoPlayer);
     m_videoPlayer->playFile(videoPath);
     m_statusLabel->setText(tr("Přehrávám: %1").arg(QFileInfo(videoPath).fileName()));

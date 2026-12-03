@@ -1,7 +1,9 @@
 #include "app/ThumbnailPanel.hpp"
+#include "core/DisplayName.hpp"
 #include "core/DiagLog.hpp"
 
 #include "core/ImageFormats.hpp"
+#include "core/SystemThumbnail.hpp"
 #include "workers/ThumbnailWorker.hpp"
 
 #include <QFileInfo>
@@ -267,7 +269,7 @@ void ThumbnailPanel::addImageItems(const QStringList &paths)
     m_pathToIndex.reserve(m_pathToIndex.size() + static_cast<qsizetype>(paths.size()));
     for (const QString &path : paths) {
         auto *item = new QListWidgetItem();
-        item->setToolTip(path.section('/', -1));
+        item->setToolTip(shownName(path.section('/', -1)));
         item->setData(Qt::UserRole, path);
         item->setTextAlignment(Qt::AlignCenter);
         item->setSizeHint(QSize(m_thumbSize, m_thumbSize));
@@ -276,7 +278,13 @@ void ThumbnailPanel::addImageItems(const QStringList &paths)
         if (isVideoFile(suffix)) {
             item->setIcon(m_playIcon);   // placeholder videa
             ++m_videoItemCount;
+        } else if (isOfficeFile(suffix) && !hasSystemThumbnail(suffix)) {
+            // Náhled vznikne až po otevření souboru (setDocumentThumbnail).
+            item->setIcon(documentIcon(suffix));
         } else {
+            if (isViewableDocument(suffix)) {
+                item->setIcon(documentIcon(suffix));   // než se vygeneruje miniatura
+            }
             ++m_imageItemCount;
         }
 
@@ -286,11 +294,32 @@ void ThumbnailPanel::addImageItems(const QStringList &paths)
     setUpdatesEnabled(true);
 }
 
+QIcon ThumbnailPanel::documentIcon(const QString &suffix)
+{
+    const QString key = suffix.mid(1).toUpper();
+    auto it = m_documentIcons.constFind(key);
+    if (it != m_documentIcons.constEnd()) {
+        return it.value();
+    }
+    QPixmap pixmap(72, 96);
+    pixmap.fill(QColor(0xe8, 0xe8, 0xe8));
+    QPainter painter(&pixmap);
+    QFont font = painter.font();
+    font.setPixelSize(17);
+    font.setBold(true);
+    painter.setFont(font);
+    painter.setPen(QColor(0x30, 0x30, 0x30));
+    painter.drawText(pixmap.rect(), Qt::AlignCenter, key);
+    painter.end();
+    return *m_documentIcons.insert(key, QIcon(pixmap));
+}
+
 void ThumbnailPanel::countItem(const QString &path, int delta)
 {
-    if (isVideoFile(QStringLiteral(".") + QFileInfo(path).suffix())) {
+    const QString suffix = QStringLiteral(".") + QFileInfo(path).suffix();
+    if (isVideoFile(suffix)) {
         m_videoItemCount = qMax(0, m_videoItemCount + delta);
-    } else {
+    } else if (!isOfficeFile(suffix) || hasSystemThumbnail(suffix)) {
         m_imageItemCount = qMax(0, m_imageItemCount + delta);
     }
 }
@@ -412,6 +441,10 @@ void ThumbnailPanel::updateWantedThumbnails()
                 continue;
             }
             const QString path = it->data(Qt::UserRole).toString();
+            const QString suffix = QStringLiteral(".") + QFileInfo(path).suffix();
+            if (isOfficeFile(suffix) && !hasSystemThumbnail(suffix)) {
+                continue;
+            }
             const bool isVideo = isVideoFile(QStringLiteral(".") + QFileInfo(path).suffix());
             (isVideo ? videos : images).append({row, r.intersects(vp)});
         }
@@ -615,7 +648,9 @@ void ThumbnailPanel::maybeStartWarmup()
     QList<QPair<int, QString>> images;
     for (int row = 0; row < count(); ++row) {
         const QString path = item(row)->data(Qt::UserRole).toString();
-        if (!isVideoFile(QStringLiteral(".") + QFileInfo(path).suffix()) && !m_claims->contains(path)) {
+        const QString suffix = QStringLiteral(".") + QFileInfo(path).suffix();
+        if (!isVideoFile(suffix) && (!isOfficeFile(suffix) || hasSystemThumbnail(suffix))
+            && !m_claims->contains(path)) {
             images.append({qAbs(row - m_centerRow), path});
         }
     }
@@ -758,7 +793,7 @@ void ThumbnailPanel::updateImagePath(const QString &oldPath, const QString &newP
 {
     if (QListWidgetItem *target = itemForPath(oldPath)) {
         target->setData(Qt::UserRole, newPath);
-        target->setToolTip(newPath.section('/', -1));
+        target->setToolTip(shownName(newPath.section('/', -1)));
         m_pathToIndex[newPath] = m_pathToIndex.take(oldPath);
         // Miniatura (nebo pokus o ni) patří k souboru, ne k jeho starému názvu.
         m_claims->rename(oldPath, newPath);
@@ -767,20 +802,31 @@ void ThumbnailPanel::updateImagePath(const QString &oldPath, const QString &newP
 
 void ThumbnailPanel::keyPressEvent(QKeyEvent *event)
 {
-    // Let Space and 0 propagate to MainWindow for zoom reset instead of
-    // being consumed by QListWidget's item-activation behavior.
-    if (event->key() == Qt::Key_Space || event->key() == Qt::Key_0) {
-        event->ignore();
-        return;
+    // Klávesy patří hlavnímu oknu (procházení, G, F, D, posun stránky), i když
+    // má panel po kliknutí fokus. Jen mřížka Galerie se klávesami sama prochází.
+    if (m_displayMode == DisplayMode::Grid) {
+        switch (event->key()) {
+        case Qt::Key_Left:
+        case Qt::Key_Right:
+        case Qt::Key_Up:
+        case Qt::Key_Down:
+        case Qt::Key_Home:
+        case Qt::Key_End:
+        case Qt::Key_PageUp:
+        case Qt::Key_PageDown:
+            QListWidget::keyPressEvent(event);
+            return;
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+            if (currentItem() != nullptr) {
+                onItemClicked(currentItem());
+            }
+            return;
+        default:
+            break;
+        }
     }
-    // D / Delete mažou (i výběr více náhledů) — obsluhuje je MainWindow. Po
-    // Ctrl/Shift+kliku má fokus tento panel, takže QListWidget nesmí klávesu
-    // pohltit vyhledáváním podle písmene.
-    if (event->key() == Qt::Key_D || event->key() == Qt::Key_Delete) {
-        event->ignore();
-        return;
-    }
-    QListWidget::keyPressEvent(event);
+    event->ignore();
 }
 
 void ThumbnailPanel::onItemClicked(QListWidgetItem *item)
@@ -809,6 +855,32 @@ void ThumbnailPanel::onThumbnailReady(int generation, const QString &path, const
         return;
     }
 
+    if (QListWidgetItem *target = itemForPath(path)) {
+        target->setIcon(QIcon(QPixmap::fromImage(image)));
+    }
+}
+
+void ThumbnailPanel::refreshThumbnail(const QString &path)
+{
+    if (itemForPath(path) == nullptr) {
+        return;
+    }
+    if (isVideoFile(QStringLiteral(".") + QFileInfo(path).suffix())) {
+        m_lastWantedVideos.clear();
+        scheduleThumbnailUpdate();
+        return;
+    }
+    m_claims->release(path);
+    m_pendingThumbs.removeAll(path);
+    m_pendingThumbs.prepend(path);
+    dispatchThumbnails();
+}
+
+void ThumbnailPanel::setDocumentThumbnail(const QString &path, const QImage &image)
+{
+    if (image.isNull()) {
+        return;
+    }
     if (QListWidgetItem *target = itemForPath(path)) {
         target->setIcon(QIcon(QPixmap::fromImage(image)));
     }

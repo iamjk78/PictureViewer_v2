@@ -65,3 +65,9 @@ add_test(NAME gui_startup_tests COMMAND picture_viewer_gui_tests)
 set_tests_properties(gui_startup_tests PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 )
+
+if(APPLE)
+    # Testy linkují objekty aplikace napřímo, frameworky si musí přidat samy.
+    target_link_libraries(picture_viewer_tests PRIVATE "-framework Quartz" "-framework WebKit")
+    target_link_libraries(picture_viewer_gui_tests PRIVATE "-framework Quartz" "-framework WebKit")
+endif()

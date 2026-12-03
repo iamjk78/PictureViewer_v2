@@ -3,6 +3,7 @@
 #include "core/DiagLog.hpp"
 #include "core/ImageSaveFormat.hpp"
 
+#include "core/CloudFile.hpp"
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
@@ -143,6 +144,11 @@ void VideoThumbnailWorker::discardPlayer()
     // emitovat signál do našich slotů.
     disconnect(m_player, nullptr, this, nullptr);
     disconnect(m_sink, nullptr, this, nullptr);
+#ifdef Q_OS_WIN
+    // deleteLater() by handle souboru uvolnil až po přesunu, který na něj čeká.
+    m_player->stop();
+    m_player->setSource(QUrl());
+#endif
     m_player->deleteLater();
     m_sink->deleteLater();
     setupPlayer();
@@ -220,6 +226,16 @@ void VideoThumbnailWorker::processNext()
         const QString path = m_queue.takeFirst();
         m_attempted.insert(path);
         emit thumbnailReady(m_generation, path, cached);
+        emit videoHandled(m_generation, path);
+        QMetaObject::invokeMethod(this, &VideoThumbnailWorker::processNext,
+                                  Qt::QueuedConnection);
+        return;
+    }
+
+    // Nestažené video z cloudu se kvůli miniatuře nestahuje.
+    if (isCloudOnly(m_queue.first())) {
+        const QString path = m_queue.takeFirst();
+        m_attempted.insert(path);
         emit videoHandled(m_generation, path);
         QMetaObject::invokeMethod(this, &VideoThumbnailWorker::processNext,
                                   Qt::QueuedConnection);

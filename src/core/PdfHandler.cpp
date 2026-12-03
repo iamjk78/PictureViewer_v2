@@ -20,6 +20,7 @@ bool PdfHandler::load(const QString &filePath)
         m_document = std::make_unique<QPdfDocument>();
     }
 
+    unload();
     m_document->load(filePath);
 
     // Check if document loaded successfully - use pageCount() > 0 as indicator
@@ -29,6 +30,21 @@ bool PdfHandler::load(const QString &filePath)
         return false;
     }
 
+    return true;
+}
+
+bool PdfHandler::load(const QByteArray &data)
+{
+    unload();
+    m_buffer.setData(data);
+    if (!m_buffer.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    m_document->load(&m_buffer);
+    if (m_document->pageCount() <= 0) {
+        unload();
+        return false;
+    }
     return true;
 }
 
@@ -82,6 +98,8 @@ void PdfHandler::unload()
     if (m_document) {
         m_document->close();
     }
+    m_buffer.close();
+    m_buffer.setData(QByteArray());
 }
 
 } // namespace pictureviewer

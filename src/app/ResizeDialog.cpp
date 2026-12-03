@@ -108,6 +108,8 @@ ResizeDialog::ResizeDialog(const QSize &originalSize, const QString &currentSuff
     auto *buttons = new QHBoxLayout;
     buttons->addStretch();
     m_overwriteButton = new QPushButton(tr("Přepsat originál"), this);
+    m_overwriteButton->setToolTip(
+        tr("Přepsáním se ztratí údaje o fotografii (datum pořízení, poloha GPS)."));
     m_saveNewButton = new QPushButton(tr("Uložit jako nový soubor…"), this);
     m_saveNewButton->setDefault(true);
     auto *cancel = new QPushButton(tr("Zrušit"), this);

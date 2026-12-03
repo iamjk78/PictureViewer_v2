@@ -68,6 +68,10 @@ public:
     int generation() const { return m_generation; }
 
     // Aktualizuje miniaturu videa (voláno z VideoThumbnailWorker přes MainWindow).
+    // První stránka převedeného kancelářského dokumentu.
+    void setDocumentThumbnail(const QString &path, const QImage &image);
+    // Soubor se stáhl z cloudu — udělat miniaturu znovu.
+    void refreshThumbnail(const QString &path);
     void setVideoThumbnail(int generation, const QString &path, const QImage &image);
 
     // Cancel the running worker and disconnect all its signals.
@@ -79,6 +83,13 @@ public:
     // tohohle by destruktor panelu čekal bez limitu na worker zaseknutý v
     // čtení ze sítě. Vrací false při vypršení limitu.
     bool waitForWorkers(int ms);
+    // Zastaví generování miniatur a počká, až pustí čtené soubory (před
+    // smazáním složky). Obnoví ho nové loadImages().
+    bool releaseFiles(int ms)
+    {
+        cancelActiveWorkers();
+        return waitForWorkers(ms);
+    }
 
     // Prohlížeč právě načítá obrázek (true) / nic nenačítá (false). Dokud
     // načítá, zahřívání cache na pozadí stojí — na pomalém úložišti by
@@ -170,6 +181,7 @@ private:
     void emitWantedVideos();
     void updateWarmupProgress();
     void countItem(const QString &path, int delta);
+    QIcon documentIcon(const QString &suffix);
 
     static constexpr int kWarmupIdleMs = 5000;        // klid před zahřátím obrázků
     static constexpr int kVideoWarmupIdleMs = 30000;  // "plný klid" před zahřátím videí
@@ -222,6 +234,7 @@ private:
     QStringList m_lastWantedVideos;
     QTimer *m_updateTimer = nullptr;
     int m_generation;
+    QHash<QString, QIcon> m_documentIcons;   // podle přípony
     QIcon m_playIcon;   // placeholder videa; QStyle::standardIcon je drahé, vyrábí se jednou
     bool m_shuttingDown = false;
     DisplayMode m_displayMode = DisplayMode::Vertical;

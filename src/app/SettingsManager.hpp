@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <QByteArray>
 #include <QDateTime>
 #include <QList>
@@ -76,6 +77,11 @@ public:
     // ── PDF Settings ─────────────────────────────────────────────────────────
     bool enablePdfProcessing() const;
     void setEnablePdfProcessing(bool enabled);
+
+    // Typy dokumentů (id viz documentTypes()); výchozí je všechno zapnuté.
+    bool documentTypeEnabled(const QString &id) const;
+    void setDocumentTypeEnabled(const QString &id, bool enabled);
+    QStringList enabledDocumentExtensions() const;
 
     // ── UI Settings ──────────────────────────────────────────────────────────
     // Layout values: "classic", "filmstrip", "immersive", "gallery", "pro"
@@ -166,6 +172,8 @@ public:
     QString effectiveThumbnailCacheDir() const;
 
 private:
+    void storeMoveButtons(const QList<MoveButtonInfo> &buttons);
+    bool updateMoveButton(int id, const std::function<void(MoveButtonInfo &)> &change);
     QSettings *m_settings;
     QString    m_profileName;
 };

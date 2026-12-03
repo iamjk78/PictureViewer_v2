@@ -1,4 +1,5 @@
 #include "app/MoveDialogs.hpp"
+#include "core/DisplayName.hpp"
 
 #include "app/PredefinedColors.hpp"
 
@@ -182,18 +183,18 @@ void MoveConflictDialog::setupUI(const QString &activePath, const QString &targe
 
     mainLayout->addWidget(new QLabel(hasCompanions
         ? tr("V cílové složce už existuje soubor se stejným názvem jako '%1'"
-             " nebo některý z jeho párových souborů.").arg(activeInfo.fileName())
-        : tr("Soubor '%1' už v cílové složce existuje.").arg(activeInfo.fileName())));
+             " nebo některý z jeho párových souborů.").arg(shownName(activeInfo.fileName()))
+        : tr("Soubor '%1' už v cílové složce existuje.").arg(shownName(activeInfo.fileName()))));
 
     mainLayout->addSpacing(10);
 
-    QLabel *fromLabel = new QLabel(tr("<b>Z adresáře</b><br>%1").arg(sourceFolder));
+    QLabel *fromLabel = new QLabel(tr("<b>Z adresáře</b><br>%1").arg(shownName(sourceFolder)));
     fromLabel->setWordWrap(true);
     mainLayout->addWidget(fromLabel);
 
     mainLayout->addSpacing(6);
 
-    QLabel *toLabel = new QLabel(tr("<b>Do adresáře</b><br>%1").arg(targetFolder));
+    QLabel *toLabel = new QLabel(tr("<b>Do adresáře</b><br>%1").arg(shownName(targetFolder)));
     toLabel->setWordWrap(true);
     mainLayout->addWidget(toLabel);
 
@@ -205,7 +206,7 @@ void MoveConflictDialog::setupUI(const QString &activePath, const QString &targe
 
         mainLayout->addSpacing(10);
         mainLayout->addWidget(new QLabel(tr("<b>%1 '%2'</b><br>%3")
-            .arg(label, info.fileName(), fileInfoSummary(info))));
+            .arg(label, shownName(info.fileName()), fileInfoSummary(info))));
         mainLayout->addWidget(new QLabel(targetInfo.exists()
             ? tr("V cíli už existuje:<br>%1").arg(fileInfoSummary(targetInfo))
             : tr("V cílové složce zatím neexistuje.")));
@@ -293,9 +294,9 @@ CompanionActionDialog::CompanionActionDialog(const QString &activeName,
 
     mainLayout->addWidget(new QLabel(
         tr("K souboru '%1' byly ve stejné složce nalezeny související soubory:")
-            .arg(activeName)));
+            .arg(shownName(activeName))));
 
-    QLabel *listLabel = new QLabel(QStringLiteral("• ") + companionNames.join(QStringLiteral("\n• ")));
+    QLabel *listLabel = new QLabel(shownName(QStringLiteral("• ") + companionNames.join(QStringLiteral("\n• "))));
     listLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     listLabel->setStyleSheet(QStringLiteral("margin-left: 8px; font-weight: bold;"));
     mainLayout->addWidget(listLabel);

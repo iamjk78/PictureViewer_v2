@@ -43,6 +43,7 @@ private:
     // Worker NESMÍ držet ukazatel na SettingsManager — při přepnutí profilu
     // se manager maže a běžící vlákno by četlo uvolněnou paměť.
     bool    m_includePdf    = true;
+    QStringList m_documentExtensions;
     bool    m_includeImages = true;
     bool    m_includeVideos = false;
     SortKey m_sortKey       = SortKey::Name;

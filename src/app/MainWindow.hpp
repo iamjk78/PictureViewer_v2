@@ -10,6 +10,9 @@
 
 
 #include "app/ThumbnailPanel.hpp"
+#include <atomic>
+#include <memory>
+
 #include <QHash>
 #include <QPointer>
 #include <QSet>
@@ -42,7 +45,10 @@ class QToolButton;
 namespace pictureviewer {
 
 class CategoryManager;
+class DocumentView;
 class ImageLoader;
+class OfficeConverter;
+class CloudDownloader;
 class ImageView;
 class FolderScanWorker;
 class MetadataPanel;
@@ -96,6 +102,7 @@ public:
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
+    void changeEvent(QEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -110,6 +117,8 @@ private slots:
     void onEnableMoveToDeleteToggled(bool checked);
     void onAskConfirmationToggled(bool checked);
     void onEnablePdfProcessingToggled(bool checked);
+    void onOfficeConverted(const QString &sourcePath, const QString &pdfPath);
+    void onOfficeConversionFailed(const QString &sourcePath, const QString &error);
     void onEnableImagesToggled(bool checked);
     void onEnableVideosToggled(bool checked);
     void onRotateLeft();
@@ -400,11 +409,14 @@ private:
     QPointer<QProgressDialog> m_updateProgressDialog;   // dialog běžícího stahování aktualizace
     bool m_shutdownTimedOut = false;
     int m_statusToken = 0;   // zahazuje opožděná metadata z předchozího souboru
+    // Totéž pro vlákno: metadata přeskočeného souboru se vůbec nečtou.
+    std::shared_ptr<std::atomic<int>> m_latestStatus = std::make_shared<std::atomic<int>>(0);
     bool m_isFullscreen = false;
     // Geometrie okna před vstupem do fullscreenu — showNormal() po showFullScreen()
     // na macOS/Qt spolehlivě nevrací přesně stejnou pozici/velikost, proto se
     // ukládá a po exitFullscreen() se vynuceně obnoví.
     QRect m_geometryBeforeFullscreen;
+    bool m_maximizedBeforeFullscreen = false;
     bool m_shuttingDown = false;
     bool m_thumbnailDockWasVisible = true;   // stav panelu před vstupem do fullscreenu
     // Stav sekundárních toolbarů před vstupem do fullscreenu (viz enterFullscreen/exitFullscreen).
@@ -426,6 +438,9 @@ private:
     std::unique_ptr<SettingsManager> m_settingsManager;
     std::unique_ptr<CategoryManager> m_categoryManager;
     VideoPlayer *m_videoPlayer = nullptr;
+    DocumentView *m_documentView = nullptr;
+    OfficeConverter *m_officeConverter = nullptr;
+    CloudDownloader *m_cloudDownloader = nullptr;
     VideoThumbnailWorker *m_videoThumbnailWorker = nullptr;
     ThumbnailPanel *m_thumbnailPanel;
     QDockWidget *m_thumbnailDock;
@@ -496,6 +511,7 @@ private:
     QAction *m_enablePdfProcessingAction;
     QAction *m_enableImagesAction = nullptr;
     QAction *m_enableVideosAction = nullptr;
+    QList<QAction *> m_documentTypeActions;   // data() = id typu
     QAction *m_deleteFolderAction;
     QAction *m_deleteCurrentFolderAction = nullptr;
     QAction *m_deletePictureAction;
@@ -515,6 +531,18 @@ private:
     QAction *m_saveAction = nullptr;
     QAction *m_saveAsAction = nullptr;
     bool m_imageModified = false;
+    QString m_shownStamp;   // otisk zobrazeného obrázku — kontrola před přepsáním
+    // false (a hlášení) = soubor se od zobrazení na disku změnil.
+    bool stillSameFile(const QString &path);
+    // Opustí rozpracované načítání dokumentu, obrázku, stahování i převod.
+    // Soubor, na který míří akce (v mřížce Galerie zvýrazněná položka).
+    int targetIndex() const;
+    // false = uživatel nechce zahodit neuložené úpravy.
+    bool confirmDiscardEdits();
+    // Výsledky čtení na pozadí z ImageView.
+    void onAnimationLoaded(const QString &path, bool animated);
+    void onPdfLoadFailed(const QString &path);
+    void cancelContentLoading();
 
     // ── Stav zobrazeného obsahu → stav akcí ──────────────────────────────────
     // Druh obsahu, který je právě vidět. Jediný zdroj pravdy pro stav VŠECH
@@ -531,6 +559,13 @@ private:
 
     // Přepne druh obsahu a hned promítne důsledky do celého UI.
     void setContentKind(contentstate::ContentKind kind);
+    // Textový dokument zobrazí v DocumentView; kancelářský jako PDF (po převodu).
+    contentstate::ContentKind showDocument(const QString &path);
+    // Uživatel potvrdil náhled kancelářského dokumentu (Windows).
+    void startOfficePreview();
+    // Soubor jen v cloudu: hlášení a stažení na pozadí.
+    contentstate::ContentKind showCloudDownload(const QString &path);
+    void onCloudDownloadFinished(const QString &path, bool ok);
     // Uvede aplikaci do prázdného stavu (žádný zobrazitelný obsah) — zastaví
     // video i slideshow, vrátí centrální plochu na ImageView, uklidí PDF
     // toolbar a přepočítá stav akcí. Jediné místo pro „nemám co zobrazit".

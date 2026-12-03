@@ -1,5 +1,6 @@
 #include "app/ProfileManager.hpp"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -25,6 +26,7 @@ ProfileManager::ProfileManager(const QString &appConfigDir)
     m_profilesIniPath = m_appConfigDir + QStringLiteral("/profiles.ini");
     m_profilesDir     = m_appConfigDir + QStringLiteral("/profiles");
     load();
+    markInUse();
 }
 
 // ── Přístup ────────────────────────────────────────────────────────────────
@@ -100,6 +102,49 @@ void ProfileManager::save()
                      : QStringLiteral("remember_last"));
     ini.setValue(kStartupProfileKey, m_startupProfile);
     ini.sync();
+}
+
+void ProfileManager::refresh()
+{
+    QSettings ini(m_profilesIniPath, QSettings::IniFormat);
+    const QStringList names = ini.value(kNamesKey).toStringList();
+    if (names.isEmpty()) {
+        return;
+    }
+    m_profiles = names;
+    if (!m_profiles.contains(m_activeProfile)) {
+        m_profiles.append(m_activeProfile);
+    }
+    m_startupMode = ini.value(kStartupModeKey).toString() == QLatin1String("fixed")
+                        ? StartupMode::FixedProfile : StartupMode::RememberLast;
+    m_startupProfile = ini.value(kStartupProfileKey).toString();
+}
+
+void ProfileManager::markInUse()
+{
+    m_usage.reset();
+    m_usage = std::make_unique<QLockFile>(
+        profileDir(m_activeProfile)
+        + QStringLiteral("in-use-%1.lock").arg(QCoreApplication::applicationPid()));
+    m_usage->setStaleLockTime(0);
+    m_usage->tryLock(0);
+}
+
+bool ProfileManager::usedElsewhere(const QString &name) const
+{
+    const QString own = QStringLiteral("in-use-%1.lock").arg(QCoreApplication::applicationPid());
+    const QDir dir(profileDir(name));
+    for (const QString &file : dir.entryList({QStringLiteral("in-use-*.lock")}, QDir::Files)) {
+        if (file == own) {
+            continue;
+        }
+        QLockFile lock(dir.filePath(file));
+        lock.setStaleLockTime(0);
+        if (!lock.tryLock(0)) {   // zámek skončeného procesu se převezme a smaže
+            return true;
+        }
+    }
+    return false;
 }
 
 // ── Migrace ──────────────────────────────────────────────────────────────────
@@ -194,6 +239,20 @@ bool ProfileManager::isPathInsideProfilesDir(const QString &path) const
     return target != base && target.startsWith(base + QLatin1Char('/'));
 }
 
+bool ProfileManager::sharesDirectory(const QString &name, const QString &except) const
+{
+    auto folded = [](const QString &s) {
+        return s.normalized(QString::NormalizationForm_C).toCaseFolded();
+    };
+    const QString wanted = folded(name);
+    for (const QString &profile : m_profiles) {
+        if (profile != except && folded(profile) == wanted) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // ── Kopírování adresáře ────────────────────────────────────────────────────────
 
 bool ProfileManager::copyDir(const QString &src, const QString &dst) const
@@ -212,7 +271,7 @@ bool ProfileManager::copyDir(const QString &src, const QString &dst) const
             if (!copyDir(fi.absoluteFilePath(), target)) {
                 return false;
             }
-        } else {
+        } else if (!fi.fileName().startsWith(QLatin1String("in-use-"))) {
             QFile::remove(target);   // přepsat, pokud existuje
             if (!QFile::copy(fi.absoluteFilePath(), target)) {
                 return false;
@@ -227,12 +286,13 @@ bool ProfileManager::copyDir(const QString &src, const QString &dst) const
 bool ProfileManager::createProfile(const QString &name, bool copyFromActive)
 {
     m_lastError.clear();
+    refresh();
 
     if (!nameIsValid(name)) {
         m_lastError = QStringLiteral("Neplatný název profilu.");
         return false;
     }
-    if (m_profiles.contains(name)) {
+    if (sharesDirectory(name)) {
         m_lastError = QStringLiteral("Profil s tímto názvem již existuje.");
         return false;
     }
@@ -258,6 +318,7 @@ bool ProfileManager::createProfile(const QString &name, bool copyFromActive)
 bool ProfileManager::renameProfile(const QString &oldName, const QString &newName)
 {
     m_lastError.clear();
+    refresh();
 
     if (!m_profiles.contains(oldName)) {
         m_lastError = QStringLiteral("Profil neexistuje.");
@@ -270,8 +331,20 @@ bool ProfileManager::renameProfile(const QString &oldName, const QString &newNam
         m_lastError = QStringLiteral("Neplatný název profilu.");
         return false;
     }
-    if (m_profiles.contains(newName)) {
+    // Kolize vzniklá ve starší verzi: přejmenování složky by vzalo data i
+    // druhému profilu.
+    if (sharesDirectory(oldName, oldName)) {
+        m_lastError = QStringLiteral("Profil sdílí složku s jiným profilem lišícím se jen "
+                                     "velikostí písmen, přejmenovat ho nelze.");
+        return false;
+    }
+    if (sharesDirectory(newName, oldName)) {
         m_lastError = QStringLiteral("Profil s tímto názvem již existuje.");
+        return false;
+    }
+
+    if (usedElsewhere(oldName)) {
+        m_lastError = QStringLiteral("Profil právě používá jiné spuštěné okno aplikace.");
         return false;
     }
 
@@ -288,6 +361,9 @@ bool ProfileManager::renameProfile(const QString &oldName, const QString &newNam
 
     const int idx = m_profiles.indexOf(oldName);
     m_profiles[idx] = newName;
+    if (m_startupProfile == oldName) {
+        m_startupProfile = newName;
+    }
     if (m_activeProfile == oldName) {
         m_activeProfile = newName;
     }
@@ -298,6 +374,7 @@ bool ProfileManager::renameProfile(const QString &oldName, const QString &newNam
 bool ProfileManager::deleteProfile(const QString &name)
 {
     m_lastError.clear();
+    refresh();
 
     if (m_profiles.size() == 1) {
         m_lastError = QStringLiteral("Nelze smazat poslední profil.");
@@ -308,12 +385,21 @@ bool ProfileManager::deleteProfile(const QString &name)
         return false;
     }
 
+    if (usedElsewhere(name)) {
+        m_lastError = QStringLiteral("Profil právě používá jiné spuštěné okno aplikace.");
+        return false;
+    }
+
     const QString dir = m_profilesDir + QStringLiteral("/") + name;
     if (!isPathInsideProfilesDir(dir)) {
         m_lastError = QStringLiteral("Neplatná cesta profilu — smazání zrušeno.");
         return false;
     }
-    QDir(dir).removeRecursively();
+    // Kolize vzniklá ve starší verzi: adresář patří i jinému profilu — jen
+    // odebrat ze seznamu.
+    if (!sharesDirectory(name, name)) {
+        QDir(dir).removeRecursively();
+    }
 
     m_profiles.removeAll(name);
 
@@ -328,6 +414,7 @@ bool ProfileManager::deleteProfile(const QString &name)
 bool ProfileManager::duplicateProfile(const QString &srcName, const QString &newName)
 {
     m_lastError.clear();
+    refresh();
 
     if (!m_profiles.contains(srcName)) {
         m_lastError = QStringLiteral("Zdrojový profil neexistuje.");
@@ -337,7 +424,7 @@ bool ProfileManager::duplicateProfile(const QString &srcName, const QString &new
         m_lastError = QStringLiteral("Neplatný název profilu.");
         return false;
     }
-    if (m_profiles.contains(newName)) {
+    if (sharesDirectory(newName)) {
         m_lastError = QStringLiteral("Profil s tímto názvem již existuje.");
         return false;
     }
@@ -356,22 +443,26 @@ bool ProfileManager::duplicateProfile(const QString &srcName, const QString &new
 
 void ProfileManager::setActiveProfile(const QString &name)
 {
+    refresh();
     if (!m_profiles.contains(name)) {
         return;
     }
     m_activeProfile = name;
     QDir().mkpath(profileDir(m_activeProfile));
+    markInUse();
     save();
 }
 
 void ProfileManager::setStartupMode(StartupMode mode)
 {
+    refresh();
     m_startupMode = mode;
     save();
 }
 
 void ProfileManager::setStartupProfile(const QString &name)
 {
+    refresh();
     m_startupProfile = name;
     save();
 }

@@ -5,7 +5,7 @@
 [![CI](https://github.com/iamjk78/PictureViewer_v2/actions/workflows/ci.yml/badge.svg)](https://github.com/iamjk78/PictureViewer_v2/actions/workflows/ci.yml)
 
 A fast, no-nonsense image and PDF viewer written in C++20 / Qt6 for **macOS** and
-**Windows**. Current version **0.35**.
+**Windows**. Current version **0.36**.
 
 > **Note on language:** the application's user interface and built-in help are in
 > **Czech** — it is primarily a tool for Czech users. This README, commit messages
@@ -17,6 +17,17 @@ A fast, no-nonsense image and PDF viewer written in C++20 / Qt6 for **macOS** an
   installed Qt plugins (JPG, PNG, GIF, BMP, WEBP, TIFF and, depending on the
   environment, HEIC, HEIF, SVG, JP2…)
 - **Animated GIFs** played through QMovie
+- **Documents** — Word, Excel and PowerPoint (Quick Look on macOS; on Windows
+  rendered through an installed Microsoft Office, only after you press the preview
+  button), plus HTML, TXT, CSV, JSON, Markdown and
+  saved e-mails (EML, Outlook MSG; no Outlook needed, attachments are only listed),
+  all built in; each type can be
+  switched on or off in Settings. On Windows, Office thumbnails
+  appear after a file is previewed and last until the folder is reloaded. On macOS, HTML files are rendered by the system
+  WebKit with scripts disabled and all network access blocked. Documents are never
+  paired with companion files
+- **Cloud-only files** (OneDrive, iCloud) are downloaded in the background once you stop
+  on them and then shown; their thumbnails show a cloud instead of triggering downloads
 - View PDF documents with page navigation; a dedicated **PDF toolbar** with
   ◀/▶ buttons, a page indicator, jump-to-page and page-to-JPEG capture
 - Zoom and pan, plus a **zoom indicator** in the status bar
@@ -205,11 +216,11 @@ cmake --build . --config Release --parallel
 | `R` | Rename file |
 | `F5` | Reload folder |
 | `[` / `L` , `]` | Rotate left / right |
-| `V` | Play video |
+| `G` | Play video |
 | `Space` | Play / pause (in video) |
 | `+` / `-` | Zoom (images and video) |
 | `0` / `Space` | Original size / fit to window |
-| `Esc` | Leave fullscreen / cancel crop |
+| `Esc` | Cancel crop / leave fullscreen / cancel folder loading, otherwise close |
 
 Right-clicking an image opens a context menu (reveal in Finder, copy image /
 path). Folders and files can also be dropped onto the window.
@@ -220,7 +231,7 @@ path). Folders and files can also be dropped onto the window.
 
 The configuration is **per-profile** and lives in:
 - **macOS**: `~/Library/Preferences/JiriKrejci/PictureViewer/profiles/<profile>/config.ini`
-- **Windows**: `%APPDATA%\JiriKrejci\PictureViewer\profiles\<profile>\config.ini`
+- **Windows**: `%LOCALAPPDATA%\JiriKrejci\PictureViewer\profiles\<profile>\config.ini`
 
 The Settings menu covers:
 - Application appearance (5 UI layouts)

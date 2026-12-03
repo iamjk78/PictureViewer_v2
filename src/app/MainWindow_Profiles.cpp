@@ -5,6 +5,7 @@
 // seznam profilů a aktivní volbu v profiles.ini.
 
 #include "app/MainWindow.hpp"
+#include "core/DisplayName.hpp"
 
 #include "app/CategoryManager.hpp"
 #include "app/ImageView.hpp"
@@ -105,8 +106,18 @@ void MainWindow::refreshProfileMenu()
 
 void MainWindow::switchProfile(const QString &profileName)
 {
+    if (m_batchRunning) {
+        return;   // probíhá hromadná operace (na macOS jde menu i přes dialog průběhu)
+    }
     if (profileName == m_profileManager->activeProfile()) {
         return;
+    }
+    if (!confirmDiscardEdits()) {
+        return;
+    }
+    // Přepínání ve fullscreenu by smíchalo stav oken obou profilů.
+    if (m_isFullscreen) {
+        exitFullscreen();
     }
     diag::log(QStringLiteral("switchProfile: %1 → %2").arg(m_profileManager->activeProfile(), profileName));
 
@@ -194,6 +205,19 @@ void MainWindow::switchProfile(const QString &profileName)
     // profilu, dokud je uživatel ručně nepřepnul. m_currentFolder je teď
     // prázdné, takže případné side-effecty (rescan) v toggled handlerech
     // jsou no-op — bezpečné volat kdykoliv tady.
+    for (QAction *action : findChildren<QAction *>()) {
+        const QString name = action->objectName();
+        const QString value = name.section(u':', 1);
+        if (name.startsWith(QLatin1String("layout:"))) {
+            action->setChecked(value == m_settingsManager->uiLayout());
+        } else if (name.startsWith(QLatin1String("sortKey:"))) {
+            action->setChecked(value.toInt() == m_settingsManager->sortKey());
+        } else if (name.startsWith(QLatin1String("sortAsc:"))) {
+            action->setChecked((value.toInt() == 1) == m_settingsManager->sortAscending());
+        } else if (name.startsWith(QLatin1String("pin:"))) {
+            action->setChecked(m_settingsManager->toolbarPinnedFullscreen(value));
+        }
+    }
     m_rememberLastFolderAction->setChecked(m_settingsManager->rememberLastFolder());
     m_enableDeleteImageAction->setChecked(m_settingsManager->enableDeleteImage());
     m_enableMoveToDeleteAction->setChecked(m_settingsManager->enableMoveToDelete());
@@ -203,6 +227,9 @@ void MainWindow::switchProfile(const QString &profileName)
     m_enableImagesAction->setChecked(m_settingsManager->enableImages());
     m_enableVideosAction->setChecked(m_settingsManager->enableVideos());
     m_enablePdfProcessingAction->setChecked(m_settingsManager->enablePdfProcessing());
+    for (QAction *action : std::as_const(m_documentTypeActions)) {
+        action->setChecked(m_settingsManager->documentTypeEnabled(action->data().toString()));
+    }
 
     // Aktualizovat cache miniatur pro nový profil
     m_thumbnailPanel->setDiskCache(m_settingsManager->thumbnailCacheEnabled(),
@@ -236,6 +263,9 @@ void MainWindow::switchProfile(const QString &profileName)
 
 void MainWindow::manageProfiles()
 {
+    if (m_batchRunning) {
+        return;   // probíhá hromadná operace (na macOS jde menu i přes dialog průběhu)
+    }
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Správa profilů"));
     dialog.resize(360, 320);
@@ -356,7 +386,7 @@ void MainWindow::manageProfiles()
         }
         const auto reply = QMessageBox::question(
             &dialog, tr("Smazat profil"),
-            tr("Opravdu smazat profil \"%1\" a všechna jeho data?").arg(name),
+            tr("Opravdu smazat profil \"%1\" a všechna jeho data?").arg(shownName(name)),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
         if (reply != QMessageBox::Yes) {
             return;

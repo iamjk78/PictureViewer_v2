@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/iamjk78/PictureViewer_v2/actions/workflows/ci.yml/badge.svg)](https://github.com/iamjk78/PictureViewer_v2/actions/workflows/ci.yml)
 
-Multiplatformní prohlížeč obrázků a PDF napsaný v C++20 / Qt6. Aktuální verze **0.35**.
+Multiplatformní prohlížeč obrázků a PDF napsaný v C++20 / Qt6. Aktuální verze **0.36**.
 
 ## Funkce
 
@@ -12,6 +12,14 @@ Multiplatformní prohlížeč obrázků a PDF napsaný v C++20 / Qt6. Aktuální
   Qt pluginů (JPG, PNG, GIF, BMP, WEBP, TIFF a podle prostředí i HEIC, HEIF,
   SVG, JP2…)
 - **Animované GIFy** přehrávané přes QMovie
+- **Dokumenty** — Word, Excel a PowerPoint (na macOS přes Quick Look, na
+  Windows přes nainstalovaný Microsoft Office, až po stisku tlačítka Zobrazit náhled), dále HTML, TXT, CSV, JSON, Markdown a uložené
+  e-maily EML a MSG (bez Outlooku, přílohy se jen vypíšou) přímo v aplikaci; každý typ
+  lze v Nastavení zapnout nebo vypnout. Na Windows se miniatura Office souboru
+  objeví po zobrazení náhledu a vydrží do dalšího načtení složky. Na macOS zobrazuje HTML systémový WebKit s vypnutými skripty
+  a zablokovaným přístupem na síť. Dokumenty se nepárují se stejnojmennými soubory
+- **Soubory jen v cloudu** (OneDrive, iCloud) se po zastavení na nich stáhnou na pozadí a
+  zobrazí; místo miniatury mají značku mraku, aby se kvůli panelu nic nestahovalo
 - Prohlížení PDF dokumentů s listováním stránek; **PDF toolbar** s tlačítky ◀/▶,
   indikátorem strany, skokem na konkrétní stranu a snímkem stránky jako JPEG
 - Přibližování a posun obrázků (zoom, pan) + **indikátor zoomu** ve status baru
@@ -198,11 +206,11 @@ cmake --build . --config Release --parallel
 | `R` | Přejmenovat soubor |
 | `F5` | Znovu načíst složku |
 | `[` / `L` , `]` | Otočit doleva / doprava |
-| `V` | Spustit video |
+| `G` | Spustit video |
 | `Space` | Přehrát / pauza (ve videu) |
 | `+` / `-` | Zoom (obrázky i video) |
 | `0` / `Space` | Originální velikost / přizpůsobit oknu |
-| `Esc` | Konec fullscreenu / zrušit ořez |
+| `Esc` | Zrušit ořez / konec fullscreenu / zrušit načítání složky, jinak zavřít |
 
 Pravým tlačítkem nad obrázkem se otevře kontextové menu (Zobrazit ve Finderu,
 kopírovat obrázek / cestu). Složku nebo soubor lze také přetáhnout do okna.
@@ -213,7 +221,7 @@ kopírovat obrázek / cestu). Složku nebo soubor lze také přetáhnout do okna
 
 Konfigurace je **per-profil** a ukládá se v:
 - **macOS**: `~/Library/Preferences/JiriKrejci/PictureViewer/profiles/<profil>/config.ini`
-- **Windows**: `%APPDATA%\JiriKrejci\PictureViewer\profiles\<profil>\config.ini`
+- **Windows**: `%LOCALAPPDATA%\JiriKrejci\PictureViewer\profiles\<profil>\config.ini`
 
 Menu Nastavení přistupuje k:
 - Vzhled aplikace (5 rozložení UI)

@@ -1,5 +1,7 @@
 #include "app/SettingsManager.hpp"
 
+#include "core/ImageFormats.hpp"
+
 #include "app/PredefinedColors.hpp"
 
 #include <QDir>
@@ -41,6 +43,7 @@ constexpr int  kDefaultVideoVolume       = 50;
 
 constexpr auto kEnableImagesKey          = "Processing/enable_images";
 constexpr auto kEnableVideosKey          = "Processing/enable_videos";
+constexpr auto kDocumentTypeKeyPrefix    = "Processing/document_";
 constexpr auto kEnablePdfProcessingKey   = "PDF/enable_pdf_processing";
 
 constexpr auto kUiLayoutKey              = "UI/layout";
@@ -86,7 +89,7 @@ QString SettingsManager::configFilePath()
 {
     // QStandardPaths uses the org/app names set on QCoreApplication:
     //   macOS   → ~/Library/Preferences/JiriKrejci/PictureViewer/config.ini
-    //   Windows → %APPDATA%\JiriKrejci\PictureViewer\config.ini
+    //   Windows → %LOCALAPPDATA%\JiriKrejci\PictureViewer\config.ini
     const QString dir =
         QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
     return dir + "/config.ini";
@@ -301,6 +304,28 @@ void SettingsManager::setEnableVideos(bool enabled)
     syncToDisk();
 }
 
+bool SettingsManager::documentTypeEnabled(const QString &id) const
+{
+    return m_settings->value(QLatin1String(kDocumentTypeKeyPrefix) + id, true).toBool();
+}
+
+void SettingsManager::setDocumentTypeEnabled(const QString &id, bool enabled)
+{
+    m_settings->setValue(QLatin1String(kDocumentTypeKeyPrefix) + id, enabled);
+    syncToDisk();
+}
+
+QStringList SettingsManager::enabledDocumentExtensions() const
+{
+    QStringList extensions;
+    for (const DocumentType &type : documentTypes()) {
+        if (documentTypeEnabled(QLatin1String(type.id))) {
+            extensions += type.extensions;
+        }
+    }
+    return extensions;
+}
+
 // ── PDF Settings ─────────────────────────────────────────────────────────────
 
 bool SettingsManager::enablePdfProcessing() const
@@ -490,112 +515,83 @@ QList<MoveButtonInfo> SettingsManager::moveButtons() const
     return result;
 }
 
+// Čtyři souběžné seznamy se zapisují vždy společně a nad čerstvě načteným
+// stavem — jiná spuštěná instance by jinak rozhodila přiřazení složek.
+void SettingsManager::storeMoveButtons(const QList<MoveButtonInfo> &buttons)
+{
+    QStringList ids, names, colors, folders;
+    for (const MoveButtonInfo &button : buttons) {
+        ids.append(QString::number(button.id));
+        names.append(button.name);
+        colors.append(button.color);
+        folders.append(button.folder);
+    }
+    m_settings->setValue(kMoveButtonIdsKey, ids);
+    m_settings->setValue(kMoveButtonNamesKey, names);
+    m_settings->setValue(kMoveButtonColorsKey, colors);
+    m_settings->setValue(kMoveButtonFoldersKey, folders);
+    syncToDisk();
+}
+
+bool SettingsManager::updateMoveButton(int id, const std::function<void(MoveButtonInfo &)> &change)
+{
+    m_settings->sync();
+    QList<MoveButtonInfo> buttons = moveButtons();
+    for (MoveButtonInfo &button : buttons) {
+        if (button.id == id) {
+            change(button);
+            storeMoveButtons(buttons);
+            return true;
+        }
+    }
+    return false;
+}
+
 int SettingsManager::addMoveButton(const QString &name, const QString &folder, const QString &colorHex)
 {
     if (name.trimmed().isEmpty() || folder.trimmed().isEmpty()) {
         return -1;
     }
-
+    m_settings->sync();
     const int newId = m_settings->value(kMoveNextIdKey, 1).toInt();
     m_settings->setValue(kMoveNextIdKey, newId + 1);
 
-    QStringList ids     = m_settings->value(kMoveButtonIdsKey, QStringList()).toStringList();
-    QStringList names   = m_settings->value(kMoveButtonNamesKey, QStringList()).toStringList();
-    QStringList colors  = m_settings->value(kMoveButtonColorsKey, QStringList()).toStringList();
-    QStringList folders = m_settings->value(kMoveButtonFoldersKey, QStringList()).toStringList();
-
-    ids.append(QString::number(newId));
-    names.append(name);
-    colors.append(colorHex);
-    folders.append(folder);
-
-    m_settings->setValue(kMoveButtonIdsKey, ids);
-    m_settings->setValue(kMoveButtonNamesKey, names);
-    m_settings->setValue(kMoveButtonColorsKey, colors);
-    m_settings->setValue(kMoveButtonFoldersKey, folders);
-    syncToDisk();
-
+    QList<MoveButtonInfo> buttons = moveButtons();
+    MoveButtonInfo info;
+    info.id = newId;
+    info.name = name;
+    info.color = colorHex;
+    info.folder = folder;
+    buttons.append(info);
+    storeMoveButtons(buttons);
     return newId;
 }
 
 bool SettingsManager::renameMoveButton(int id, const QString &newName)
 {
-    if (newName.trimmed().isEmpty()) {
-        return false;
-    }
-    QStringList ids   = m_settings->value(kMoveButtonIdsKey, QStringList()).toStringList();
-    const int idx = ids.indexOf(QString::number(id));
-    if (idx < 0) {
-        return false;
-    }
-    QStringList names = m_settings->value(kMoveButtonNamesKey, QStringList()).toStringList();
-    while (names.size() <= idx) {
-        names.append(QString());
-    }
-    names[idx] = newName;
-    m_settings->setValue(kMoveButtonNamesKey, names);
-    syncToDisk();
-    return true;
+    return !newName.trimmed().isEmpty()
+           && updateMoveButton(id, [&](MoveButtonInfo &button) { button.name = newName; });
 }
 
 bool SettingsManager::setMoveButtonColor(int id, const QString &colorHex)
 {
-    QStringList ids = m_settings->value(kMoveButtonIdsKey, QStringList()).toStringList();
-    const int idx = ids.indexOf(QString::number(id));
-    if (idx < 0) {
-        return false;
-    }
-    QStringList colors = m_settings->value(kMoveButtonColorsKey, QStringList()).toStringList();
-    while (colors.size() <= idx) {
-        colors.append(QString());
-    }
-    colors[idx] = colorHex;
-    m_settings->setValue(kMoveButtonColorsKey, colors);
-    syncToDisk();
-    return true;
+    return updateMoveButton(id, [&](MoveButtonInfo &button) { button.color = colorHex; });
 }
 
 bool SettingsManager::setMoveButtonFolder(int id, const QString &folder)
 {
-    if (folder.trimmed().isEmpty()) {
-        return false;
-    }
-    QStringList ids = m_settings->value(kMoveButtonIdsKey, QStringList()).toStringList();
-    const int idx = ids.indexOf(QString::number(id));
-    if (idx < 0) {
-        return false;
-    }
-    QStringList folders = m_settings->value(kMoveButtonFoldersKey, QStringList()).toStringList();
-    while (folders.size() <= idx) {
-        folders.append(QString());
-    }
-    folders[idx] = folder;
-    m_settings->setValue(kMoveButtonFoldersKey, folders);
-    syncToDisk();
-    return true;
+    return !folder.trimmed().isEmpty()
+           && updateMoveButton(id, [&](MoveButtonInfo &button) { button.folder = folder; });
 }
 
 bool SettingsManager::removeMoveButton(int id)
 {
-    QStringList ids = m_settings->value(kMoveButtonIdsKey, QStringList()).toStringList();
-    const int idx = ids.indexOf(QString::number(id));
-    if (idx < 0) {
+    m_settings->sync();
+    QList<MoveButtonInfo> buttons = moveButtons();
+    if (buttons.removeIf([id](const MoveButtonInfo &button) { return button.id == id; }) == 0) {
         return false;
     }
-    QStringList names   = m_settings->value(kMoveButtonNamesKey, QStringList()).toStringList();
-    QStringList colors  = m_settings->value(kMoveButtonColorsKey, QStringList()).toStringList();
-    QStringList folders = m_settings->value(kMoveButtonFoldersKey, QStringList()).toStringList();
-
-    ids.removeAt(idx);
-    if (idx < names.size())   names.removeAt(idx);
-    if (idx < colors.size())  colors.removeAt(idx);
-    if (idx < folders.size()) folders.removeAt(idx);
-
-    m_settings->setValue(kMoveButtonIdsKey, ids);
-    m_settings->setValue(kMoveButtonNamesKey, names);
-    m_settings->setValue(kMoveButtonColorsKey, colors);
-    m_settings->setValue(kMoveButtonFoldersKey, folders);
-    syncToDisk();
+    storeMoveButtons(buttons);
     return true;
 }
 

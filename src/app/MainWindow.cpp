@@ -1,10 +1,14 @@
 #include "app/CategoryDialogs.hpp"
+#include "core/DisplayName.hpp"
 #include "app/CategoryManager.hpp"
 #include "app/HelpDialog.hpp"
 #include "app/ImageLoader.hpp"
 #include "app/ImageView.hpp"
 #include "app/MainWindow.hpp"
+#include "app/CloudDownloader.hpp"
+#include "app/DocumentView.hpp"
 #include "app/MetadataPanel.hpp"
+#include "app/OfficeConverter.hpp"
 #include "app/ScreenCapture.hpp"
 #include "app/SettingsManager.hpp"
 #include "app/SlideshowController.hpp"
@@ -165,7 +169,29 @@ MainWindow::MainWindow(QWidget *parent)
     m_videoPlayer  = new VideoPlayer(m_settingsManager.get(), this);
     m_centralStack->addWidget(m_imageView);
     m_centralStack->addWidget(m_videoPlayer);
+    m_documentView = new DocumentView(this);
+    m_centralStack->addWidget(m_documentView);
+    connect(m_documentView, &DocumentView::scrolledPastEnd, this, [this](bool forward) {
+        if (forward) {
+            showNextImage();
+        } else {
+            showPreviousImage();
+        }
+    });
     setCentralWidget(m_centralStack);
+    m_statusLabel->setTextFormat(Qt::PlainText);   // obsahuje názvy souborů
+
+    m_cloudDownloader = new CloudDownloader(this);
+    connect(m_cloudDownloader, &CloudDownloader::finished,
+            this, &MainWindow::onCloudDownloadFinished);
+
+    m_officeConverter = new OfficeConverter(this);
+    connect(m_documentView, &DocumentView::promptAccepted,
+            this, &MainWindow::startOfficePreview);
+    connect(m_officeConverter, &OfficeConverter::converted,
+            this, &MainWindow::onOfficeConverted);
+    connect(m_officeConverter, &OfficeConverter::failed,
+            this, &MainWindow::onOfficeConversionFailed);
 
     connect(m_videoPlayer, &VideoPlayer::stopped,
             this, &MainWindow::onVideoStopped);
@@ -178,7 +204,7 @@ MainWindow::MainWindow(QWidget *parent)
                 const QString name = QFileInfo(m_videoPlayer->currentPath()).fileName();
                 m_statusLabel->setText(
                     tr("Video %1 se nepodařilo přehrát. Opakuji pokus %2/%3…")
-                        .arg(name).arg(attempt).arg(maxAttempts));
+                        .arg(shownName(name)).arg(attempt).arg(maxAttempts));
             });
     connect(m_videoPlayer, &VideoPlayer::fullscreenToggleRequested,
             this, &MainWindow::toggleFullscreen);
@@ -187,7 +213,7 @@ MainWindow::MainWindow(QWidget *parent)
                 const QFileInfo fi(meta.path);
                 const double mb = meta.fileSizeBytes / (1024.0 * 1024.0);
                 QString text = tr("Přehrávám: %1   |   %2 MB")
-                    .arg(fi.fileName())
+                    .arg(shownName(fi.fileName()))
                     .arg(mb, 0, 'f', 1);
                 if (meta.resolution.isValid())
                     text += tr("   |   %1×%2")
@@ -248,7 +274,9 @@ MainWindow::MainWindow(QWidget *parent)
     m_videoThumbResumeTimer->setSingleShot(true);
     m_videoThumbResumeTimer->setInterval(1200);
     connect(m_videoThumbResumeTimer, &QTimer::timeout, this, [this] {
-        if (m_videoThumbnailWorker != nullptr) {
+        if (m_batchRunning) {
+            m_videoThumbResumeTimer->start();   // zkusit po dávce
+        } else if (m_videoThumbnailWorker != nullptr) {
             m_videoThumbnailWorker->resume();
         }
     });
@@ -278,12 +306,23 @@ MainWindow::MainWindow(QWidget *parent)
     // Dokud se načítá prohlížený obrázek, zahřívání cache miniatur stojí.
     connect(m_imageLoader, &ImageLoader::busyChanged, m_thumbnailPanel, &ThumbnailPanel::setViewerBusy);
     connect(m_imageView, &ImageView::contextMenuRequested, this, &MainWindow::showImageContextMenu);
+    connect(m_thumbnailPanel, &QListWidget::currentRowChanged, this, [this] {
+        if (m_galleryGridActive) {
+            updateCategoryButtonStates();
+        }
+    });
+    connect(m_imageView, &ImageView::pdfLoaded, this, [this] { applyActionStates(); });
+    connect(m_imageView, &ImageView::animationLoaded, this, &MainWindow::onAnimationLoaded);
+    connect(m_imageView, &ImageView::pdfLoadFailed, this, &MainWindow::onPdfLoadFailed);
 
     m_thumbnailPanel->setDiskCache(m_settingsManager->thumbnailCacheEnabled(),
                                    m_settingsManager->effectiveThumbnailCacheDir());
 
     // Vyčistit cache náhledů pokud překročila limit (500 MB)
-    ThumbnailCacheManager::cleanupIfNeeded(m_settingsManager->effectiveThumbnailCacheDir());
+    // Na pozadí: projít stovky MB cache (i na síti) by zdrželo start.
+    QThreadPool::globalInstance()->start([dir = m_settingsManager->effectiveThumbnailCacheDir()] {
+        ThumbnailCacheManager::cleanupIfNeeded(dir);
+    });
 
     connect(m_thumbnailPanel, &ThumbnailPanel::imageSelected, this, &MainWindow::showImage);
     connect(m_slideshowController, &SlideshowController::nextImageRequested, this, &MainWindow::showNextImage);
@@ -422,6 +461,16 @@ void MainWindow::cancelAllWorkers()
     // Cancel + disconnect every signal from ThumbnailWorker to ThumbnailPanel.
     m_thumbnailPanel->shutdown();
 
+    if (m_imageView != nullptr) {
+        m_imageView->cancelPendingLoad();
+    }
+    if (m_documentView != nullptr) {
+        m_documentView->clear();
+    }
+    if (m_officeConverter != nullptr) {
+        m_officeConverter->cancelPending();
+    }
+
     // Stop delivering decoded images; running decodes finish into the void.
     if (m_imageLoader != nullptr) {
         m_imageLoader->shutdown();
@@ -463,6 +512,10 @@ void MainWindow::cancelAllWorkers()
 // By the time exec() returns, the thread pool is completely idle.
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    if (!confirmDiscardEdits()) {
+        event->ignore();
+        return;
+    }
     diag::log(QStringLiteral("closeEvent: zavírám okno"));
     // Viditelnost toolbarů (Oblíbené/Štítky/Přesun/Navigace) se ukládá ihned
     // při přepnutí tlačítka (viz jednotlivé toggle handlery) — není potřeba
@@ -478,13 +531,17 @@ void MainWindow::closeEvent(QCloseEvent *event)
     cancelAllWorkers();
     // Vlákno zaseknuté v čtení ze sítě nejde přerušit; déle než pár sekund se
     // na něj nečeká (viz shutdownTimedOut()).
-    // Jeden společný limit pro globální fond i vlastní fondy panelu miniatur.
+    // Jeden společný limit pro globální fond i vlastní fondy (miniatury, dekodér).
     QElapsedTimer shutdownTimer;
     shutdownTimer.start();
     const bool globalDone = QThreadPool::globalInstance()->waitForDone(3000);
     const bool panelDone = m_thumbnailPanel->waitForWorkers(
         static_cast<int>(qMax<qint64>(0, 3000 - shutdownTimer.elapsed())));
-    m_shutdownTimedOut = !(globalDone && panelDone);
+    const bool loaderDone = m_imageLoader->waitForDone(
+        static_cast<int>(qMax<qint64>(0, 3000 - shutdownTimer.elapsed())));
+    const bool ioDone = ioPool()->waitForDone(
+        static_cast<int>(qMax<qint64>(0, 3000 - shutdownTimer.elapsed())));
+    m_shutdownTimedOut = !(globalDone && panelDone && loaderDone && ioDone);
     diag::log(m_shutdownTimedOut
                   ? QStringLiteral("ukončení: vlákna na pozadí se do 3 s nezastavila (čtení ze sítě)")
                   : QStringLiteral("ukončení: vlákna na pozadí doběhla, zavírám čistě"));
@@ -586,13 +643,15 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
         event->accept();
         return;
     case Qt::Key_Escape:
-        if (m_isFullscreen) {
+        if (m_imageView->isCropMode()) {
+            m_imageView->setCropMode(false);   // fokus má panel náhledů
+        } else if (m_isFullscreen) {
             exitFullscreen();
         } else if (m_folderScanWorker != nullptr) {
             // Načítání složky běží — Esc ho přeruší (místo zavření aplikace).
             cancelScan();
         } else if (m_galleryGridActive
-                   && m_centralStack->currentWidget() == m_imageView) {
+                   && m_centralStack->currentWidget() != m_thumbnailPanel) {
             // V režimu Galerie se Esc vrací z obrázku zpět do mřížky
             showGalleryGrid();
         } else {
@@ -610,7 +669,8 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
         return;
     case Qt::Key_PageDown:
         // PDF page down
-        if (m_imageView->nextPage()) {
+        if (m_centralStack->currentWidget() == m_documentView
+                ? m_documentView->pageDown() : m_imageView->nextPage()) {
             event->accept();
             return;
         }
@@ -620,7 +680,8 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
         return;
     case Qt::Key_PageUp:
         // PDF page up
-        if (m_imageView->previousPage()) {
+        if (m_centralStack->currentWidget() == m_documentView
+                ? m_documentView->pageUp() : m_imageView->previousPage()) {
             event->accept();
             return;
         }
@@ -679,12 +740,22 @@ void MainWindow::showImageContextMenu(const QPoint &globalPos)
     QMenu menu(this);
 
     if (hasFile) {
+#ifdef Q_OS_WIN
+        QAction *revealAction = menu.addAction(tr("Zobrazit v Průzkumníku"));
+#else
         QAction *revealAction = menu.addAction(tr("Zobrazit ve Finderu"));
+#endif
         connect(revealAction, &QAction::triggered, this, [currentPath] {
 #if defined(Q_OS_MACOS)
             QProcess::startDetached("open", {"-R", currentPath});
 #elif defined(Q_OS_WIN)
-            QProcess::startDetached("explorer", {"/select,", QDir::toNativeSeparators(currentPath)});
+            // Plná cesta (jinak by se mohl spustit „explorer.exe“ z aktuální složky)
+            // a uvozovky, aby čárka v názvu nerozbila parametr.
+            QProcess explorer;
+            explorer.setProgram(qEnvironmentVariable("SystemRoot") + QStringLiteral("/explorer.exe"));
+            explorer.setNativeArguments(
+                QStringLiteral("/select,\"%1\"").arg(QDir::toNativeSeparators(currentPath)));
+            explorer.startDetached();
 #else
             QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(currentPath).absolutePath()));
 #endif
@@ -821,6 +892,7 @@ void MainWindow::enterFullscreen()
     // stejnou pozici/velikost okna — uložit geometrii a po exitFullscreen()
     // ji vynuceně obnovit.
     m_geometryBeforeFullscreen = geometry();
+    m_maximizedBeforeFullscreen = isMaximized();
 
     // Zapamatovat viditelnost PŘED hide() — sekundární toolbary (Oblíbené,
     // Štítky, Přesun, Navigace) se musí po návratu z fullscreenu vrátit do
@@ -851,8 +923,12 @@ void MainWindow::enterFullscreen()
 void MainWindow::exitFullscreen()
 {
     m_isFullscreen = false;
-    showNormal();
-    if (m_geometryBeforeFullscreen.isValid()) {
+    if (m_maximizedBeforeFullscreen) {
+        showMaximized();
+    } else if (isFullScreen()) {
+        showNormal();
+    }
+    if (!m_maximizedBeforeFullscreen && m_geometryBeforeFullscreen.isValid()) {
         setGeometry(m_geometryBeforeFullscreen);
     }
     menuBar()->show();
@@ -860,6 +936,10 @@ void MainWindow::exitFullscreen()
     // bezpodmínečné show() by např. v imerzivním režimu vrátilo chrome zpět.
     const bool videoWasShown = m_centralStack->currentWidget() == m_videoPlayer;
     applyUiLayout(m_uiLayout);
+    // applyUiLayout() panel náhledů ukáže i tomu, kdo ho měl skrytý.
+    if (!m_thumbnailDockWasVisible && m_thumbnailDock != nullptr && !m_galleryGridActive) {
+        m_thumbnailDock->hide();
+    }
     // Rozložení Galerie přepne střed na mřížku náhledů — hrající video by zmizelo
     // a hrálo dál neviditelně (se zvukem) a stopVideoIfPlaying() by ho podle
     // viditelného widgetu už nezastavilo.
@@ -884,6 +964,21 @@ void MainWindow::exitFullscreen()
     // PDF toolbar je řízený typem aktuálního souboru, ne uživatelem —
     // přepočítat znovu podle aktuálně zobrazeného souboru.
     updatePdfToolbarVisibility(m_imageView->isPdfLoaded());
+}
+
+void MainWindow::changeEvent(QEvent *event)
+{
+    QMainWindow::changeEvent(event);
+    // macOS: celou obrazovku lze opustit zeleným tlačítkem nebo gestem.
+    if (event->type() == QEvent::WindowStateChange && m_isFullscreen
+        && (static_cast<QWindowStateChangeEvent *>(event)->oldState() & Qt::WindowFullScreen)
+        && !(windowState() & Qt::WindowFullScreen)) {
+        QTimer::singleShot(0, this, [this] {
+            if (m_isFullscreen && !isFullScreen()) {
+                exitFullscreen();
+            }
+        });
+    }
 }
 
 void MainWindow::toggleFullscreen()
@@ -1189,6 +1284,7 @@ void MainWindow::setupMenu()
         QAction *action = layoutMenu->addAction(entry.label);
         action->setCheckable(true);
         action->setChecked(entry.layout == savedLayout);
+        action->setObjectName(QStringLiteral("layout:") + uiLayoutToString(entry.layout));
         m_layoutActionGroup->addAction(action);
         const UiLayout layout = entry.layout;
         connect(action, &QAction::triggered, this, [this, layout] {
@@ -1335,6 +1431,22 @@ void MainWindow::setupMenu()
     connect(m_enablePdfProcessingAction, &QAction::toggled, this, &MainWindow::onEnablePdfProcessingToggled);
     settingsMenu->addAction(m_enablePdfProcessingAction);
 
+    QMenu *documentsMenu = settingsMenu->addMenu(tr("Dokumenty"));
+    for (const DocumentType &type : documentTypes()) {
+        const QString id = QLatin1String(type.id);
+        QAction *action = documentsMenu->addAction(tr(type.label));
+        action->setData(id);
+        action->setCheckable(true);
+        action->setChecked(m_settingsManager->documentTypeEnabled(id));
+        connect(action, &QAction::toggled, this, [this, id](bool checked) {
+            m_settingsManager->setDocumentTypeEnabled(id, checked);
+            if (!m_currentFolder.isEmpty()) {
+                loadFolder(m_currentFolder);
+            }
+        });
+        m_documentTypeActions.append(action);
+    }
+
     updateConfirmationActionState();
 
     // ── Nápověda ──────────────────────────────────────────────────────────────
@@ -1439,6 +1551,7 @@ void MainWindow::onUpdateAvailable(const QString &version, const QString &notes,
     QMessageBox box(this);
     box.setWindowTitle(tr("Dostupná aktualizace"));
     box.setIcon(QMessageBox::Information);
+    box.setTextFormat(Qt::PlainText);   // číslo verze přichází ze sítě
     box.setText(tr("Je dostupná verze %1 (máte %2).")
                     .arg(version, QCoreApplication::applicationVersion()));
     if (!notes.trimmed().isEmpty()) {

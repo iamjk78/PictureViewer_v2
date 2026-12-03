@@ -6,6 +6,11 @@ set(APP_SOURCES
     CategoryDialogs.hpp
     CategoryDialogs.cpp
     DockMenu.hpp
+    DocumentView.hpp
+    DocumentView.cpp
+    OfficeConverter.hpp
+    OfficeConverter.cpp
+    office.qrc
     FileRetry.hpp
     FolderDeleteDialog.hpp
     FolderDeleteDialog.cpp
@@ -49,11 +54,15 @@ set(APP_SOURCES
     UpdateChecker.cpp
     VideoPlayer.hpp
     VideoPlayer.cpp
+    CloudDownloader.hpp
+    CloudDownloader.cpp
 )
 
 if(APPLE)
-    list(APPEND APP_SOURCES ScreenCapture_mac.mm DockMenu_mac.mm)
-    set_source_files_properties(ScreenCapture_mac.mm DockMenu_mac.mm PROPERTIES
+    list(APPEND APP_SOURCES ScreenCapture_mac.mm DockMenu_mac.mm
+        QuickLookView.hpp QuickLookView_mac.mm
+        WebPreviewView.hpp WebPreviewView_mac.mm)
+    set_source_files_properties(ScreenCapture_mac.mm DockMenu_mac.mm QuickLookView_mac.mm WebPreviewView_mac.mm PROPERTIES
         COMPILE_FLAGS "-x objective-c++"
     )
 else()
@@ -83,3 +92,7 @@ target_link_libraries(picture_viewer_app
         Qt6::Multimedia
         Qt6::MultimediaWidgets
 )
+
+if(APPLE)
+    target_link_libraries(picture_viewer_app PUBLIC "-framework Quartz" "-framework WebKit")
+endif()
