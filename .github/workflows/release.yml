@@ -111,7 +111,7 @@ jobs:
           if-no-files-found: error
 
   # Nepodepsané .dmg pro Apple Silicon (runner macos-latest je arm64). Qt z
-  # Homebrew (aqt Qt 6.8.1 na nejnovějším SDK nelinkuje — viz ci.yml).
+  # Homebrew (aqt Qt 6.8.1 na nejnovějším SDK nelinkuje, chybí framework AGL).
   build-macos:
     name: Build macOS dmg
     runs-on: macos-latest
