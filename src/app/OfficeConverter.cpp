@@ -1,0 +1,247 @@
+#include "app/OfficeConverter.hpp"
+
+#include "core/DiagLog.hpp"
+
+#include <QFutureWatcher>
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QProcess>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QTimer>
+#include <QtConcurrent>
+
+namespace pictureviewer {
+
+namespace {
+
+constexpr int kTimeoutMs = 90000;
+constexpr int kStartDelayMs = 400;
+
+QString g_testProgram;
+
+// "Word", "Excel" nebo "PowerPoint" podle přípony.
+QString officeApplication(const QString &sourcePath)
+{
+    const QString suffix = QFileInfo(sourcePath).suffix().toLower();
+    if (suffix.startsWith(QLatin1String("doc"))) {
+        return QStringLiteral("Word");
+    }
+    if (suffix.startsWith(QLatin1String("xls"))) {
+        return QStringLiteral("Excel");
+    }
+    return QStringLiteral("PowerPoint");
+}
+
+} // namespace
+
+OfficeConverter::OfficeConverter(QObject *parent)
+    : QObject(parent)
+    , m_workDir(QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)
+                + QStringLiteral("/PictureViewer/office-preview"))
+    , m_timeout(new QTimer(this))
+    , m_delay(new QTimer(this))
+{
+    // Zbytky po pádu aplikace — jen starší než den, ať se nesahá na jinou
+    // právě běžící instanci.
+    const QDateTime limit = QDateTime::currentDateTime().addDays(-1);
+    for (const QFileInfo &old : QDir(m_workDir).entryInfoList(QDir::Files | QDir::Hidden)) {
+        if (old.lastModified() < limit) {
+            QFile::remove(old.absoluteFilePath());
+        }
+    }
+
+    m_delay->setSingleShot(true);
+    m_delay->setInterval(kStartDelayMs);
+    connect(m_delay, &QTimer::timeout, this, &OfficeConverter::startNext);
+
+    m_timeout->setSingleShot(true);
+    m_timeout->setInterval(kTimeoutMs);
+    connect(m_timeout, &QTimer::timeout, this, [this] {
+        if (m_process != nullptr) {
+            m_process->kill();   // → finished() s chybou
+        }
+    });
+}
+
+OfficeConverter::~OfficeConverter()
+{
+    if (m_process != nullptr) {
+        disconnect(m_process, nullptr, this, nullptr);
+        m_process->kill();
+        m_process->waitForFinished(3000);
+    }
+    for (const QString &file : std::as_const(m_createdFiles)) {
+        QFile::remove(file);
+    }
+}
+
+void OfficeConverter::setProgramForTesting(const QString &program)
+{
+    g_testProgram = program;
+}
+
+bool OfficeConverter::isAvailable(const QString &sourcePath)
+{
+    if (!g_testProgram.isEmpty()) {
+        return true;
+    }
+    const QString application = officeApplication(sourcePath);
+#ifdef Q_OS_WIN
+    const QSettings registration(
+        QStringLiteral("HKEY_CLASSES_ROOT\\%1.Application").arg(application), QSettings::NativeFormat);
+    return !registration.allKeys().isEmpty();
+#else
+    Q_UNUSED(application)
+    return false;
+#endif
+}
+
+QString OfficeConverter::cacheKey(const QString &sourcePath)
+{
+    const QFileInfo info(sourcePath);
+    return QStringLiteral("%1|%2|%3")
+        .arg(sourcePath)
+        .arg(info.lastModified().toMSecsSinceEpoch())
+        .arg(info.size());
+}
+
+QString OfficeConverter::cachedPdf(const QString &sourcePath) const
+{
+    return m_cache.value(cacheKey(sourcePath));
+}
+
+void OfficeConverter::request(const QString &sourcePath)
+{
+    if (sourcePath == m_running) {
+        m_abandonCopy = false;
+        m_pending.clear();
+        return;
+    }
+    m_abandonCopy = true;
+    m_pending = sourcePath;
+    m_delay->start();
+}
+
+void OfficeConverter::cancelPending()
+{
+    m_delay->stop();
+    m_pending.clear();
+    m_abandonCopy = true;
+}
+
+void OfficeConverter::startNext()
+{
+    if (m_process != nullptr || m_pending.isEmpty()) {
+        return;
+    }
+    m_running = m_pending;
+    m_pending.clear();
+    m_runningKey = cacheKey(m_running);
+    m_process = new QProcess(this);
+
+    // Převádí se KOPIE: originál zůstane volný pro smazání/přesun a Office
+    // vedle něj nevytváří zamykací soubory. Jméno musí být jedinečné i mezi
+    // dokumenty otevřenými uživatelem — skripty ho podle něj adresují.
+    const QString name = QStringLiteral("pictureviewer-preview-%1-%2")
+                             .arg(QCoreApplication::applicationPid())
+                             .arg(++m_jobCounter);
+    const QString copy = m_workDir + u'/' + name + u'.' + QFileInfo(m_running).suffix().toLower();
+    const QString pdf = m_workDir + u'/' + name + QStringLiteral(".pdf");
+    m_runningCopy = copy;
+    m_runningPdf = pdf;
+    m_createdFiles << copy << pdf;
+
+    const QString scriptName = QStringLiteral("convert.ps1");
+    const QString script = m_workDir + u'/' + scriptName;
+    // Po aktualizaci aplikace nesmí zůstat starý skript. Kopie z prostředků Qt je
+    // jen pro čtení a takový soubor na Windows nejde smazat.
+    QFile::setPermissions(script, QFile::ReadOwner | QFile::WriteOwner);
+    QFile::remove(script);
+    if (!QDir().mkpath(m_workDir) || !QFile::copy(QStringLiteral(":/office/") + scriptName, script)) {
+        // Odloženě, aby volající nedostal signál ještě uvnitř tohoto volání.
+        QTimer::singleShot(0, this, [this] { finish(false); });
+        return;
+    }
+
+    // Zdroj může být na pomalém síťovém disku — kopíruje se mimo UI vlákno.
+    m_abandonCopy = false;
+    auto *watcher = new QFutureWatcher<bool>(this);
+    connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher, copy, script, pdf] {
+        watcher->deleteLater();
+        if (m_abandonCopy) {
+            QFile::remove(copy);
+            m_process->deleteLater();
+            m_process = nullptr;
+            m_running.clear();
+            startNext();
+        } else if (!watcher->result()) {
+            finish(false);
+        } else {
+            startProcess(copy, script, pdf);
+        }
+    });
+    watcher->setFuture(QtConcurrent::run([source = m_running, copy] { return QFile::copy(source, copy); }));
+}
+
+void OfficeConverter::startProcess(const QString &copy, const QString &script, const QString &pdf)
+{
+
+    // Plná cesta: "powershell" bez ní by se mohl vzít z aktuální složky.
+    QString program = qEnvironmentVariable("SystemRoot")
+                      + QStringLiteral("/System32/WindowsPowerShell/v1.0/powershell.exe");
+    QStringList arguments = {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
+                             QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
+                             QStringLiteral("-File"), QDir::toNativeSeparators(script),
+                             QDir::toNativeSeparators(copy), QDir::toNativeSeparators(pdf)};
+    if (!g_testProgram.isEmpty()) {
+        program = g_testProgram;
+        arguments = {script, copy, pdf};
+    }
+
+    connect(m_process, &QProcess::finished, this, [this](int exitCode, QProcess::ExitStatus status) {
+        const QString error = QString::fromLocal8Bit(m_process->readAllStandardError()).trimmed();
+        if (!error.isEmpty()) {
+            diag::log(QStringLiteral("Office: %1").arg(error));
+        }
+        finish(status == QProcess::NormalExit && exitCode == 0, error);
+    });
+    connect(m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {   // finished() pak nepřijde
+            finish(false);
+        }
+    });
+    m_process->setStandardOutputFile(QProcess::nullDevice());
+    m_timeout->start();
+    m_process->start(program, arguments);
+}
+
+void OfficeConverter::finish(bool success, const QString &error)
+{
+    if (m_process == nullptr) {
+        return;
+    }
+    m_timeout->stop();
+    m_process->deleteLater();
+    m_process = nullptr;
+
+    QFile::remove(m_runningCopy);
+    const QString source = m_running;
+    const QString pdf = m_runningPdf;
+    m_running.clear();
+
+    // Nestačí návratový kód — rozhoduje, zda PDF opravdu vzniklo.
+    if (success && QFileInfo::exists(pdf)) {
+        m_cache.insert(m_runningKey, pdf);
+        emit converted(source, pdf);
+    } else {
+        diag::log(QStringLiteral("převod do PDF selhal: %1").arg(source));
+        emit failed(source, error);
+    }
+    startNext();
+}
+
+} // namespace pictureviewer

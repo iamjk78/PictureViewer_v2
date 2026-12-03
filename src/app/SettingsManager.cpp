@@ -1,5 +1,7 @@
 #include "app/SettingsManager.hpp"
 
+#include "core/ImageFormats.hpp"
+
 #include "app/PredefinedColors.hpp"
 
 #include <QDir>
@@ -41,6 +43,7 @@ constexpr int  kDefaultVideoVolume       = 50;
 
 constexpr auto kEnableImagesKey          = "Processing/enable_images";
 constexpr auto kEnableVideosKey          = "Processing/enable_videos";
+constexpr auto kDocumentTypeKeyPrefix    = "Processing/document_";
 constexpr auto kEnablePdfProcessingKey   = "PDF/enable_pdf_processing";
 
 constexpr auto kUiLayoutKey              = "UI/layout";
@@ -299,6 +302,28 @@ void SettingsManager::setEnableVideos(bool enabled)
 {
     m_settings->setValue(kEnableVideosKey, enabled);
     syncToDisk();
+}
+
+bool SettingsManager::documentTypeEnabled(const QString &id) const
+{
+    return m_settings->value(QLatin1String(kDocumentTypeKeyPrefix) + id, true).toBool();
+}
+
+void SettingsManager::setDocumentTypeEnabled(const QString &id, bool enabled)
+{
+    m_settings->setValue(QLatin1String(kDocumentTypeKeyPrefix) + id, enabled);
+    syncToDisk();
+}
+
+QStringList SettingsManager::enabledDocumentExtensions() const
+{
+    QStringList extensions;
+    for (const DocumentType &type : documentTypes()) {
+        if (documentTypeEnabled(QLatin1String(type.id))) {
+            extensions += type.extensions;
+        }
+    }
+    return extensions;
 }
 
 // ── PDF Settings ─────────────────────────────────────────────────────────────

@@ -3,6 +3,8 @@
 #include "core/Collation.hpp"
 #include "core/ImageFormats.hpp"
 
+#include "core/CloudFile.hpp"
+#include <QFile>
 #include <QDir>
 #include <QFileInfo>
 
@@ -43,13 +45,35 @@ QString realFileName(const QFileInfo &candidate)
 } // namespace
 
 
+namespace {
+
+// ".ts" je přenosový proud videa i TypeScript — párovat (a tedy mazat) se smí
+// jen video, které každých 188 bajtů začíná značkou 0x47.
+bool isSourceCode(const QFileInfo &info)
+{
+    if (info.suffix().compare(QLatin1String("ts"), Qt::CaseInsensitive) != 0) {
+        return false;
+    }
+    if (isCloudOnly(info.filePath())) {
+        return true;   // nelze ověřit, tak raději nepárovat
+    }
+    QFile file(info.filePath());
+    if (!file.open(QIODevice::ReadOnly)) {
+        return true;
+    }
+    const QByteArray head = file.read(189);
+    return !head.startsWith('\x47') || (head.size() > 188 && head.at(188) != '\x47');
+}
+
+} // namespace
+
 QStringList CompanionFinder::findCompanions(const QString &filePath)
 {
     const QFileInfo sourceInfo(filePath);
     const QString sourceSuffix = QStringLiteral(".") + sourceInfo.suffix();
 
-    // PDF se nikdy nepáruje — ani jako zdroj, ani jako cíl.
-    if (isPdfFile(sourceSuffix)) {
+    // PDF ani dokumenty se nikdy nepárují — ani jako zdroj, ani jako cíl.
+    if (isPdfFile(sourceSuffix) || isViewableDocument(sourceSuffix)) {
         return {};
     }
 
@@ -77,7 +101,7 @@ QStringList CompanionFinder::findCompanions(const QString &filePath)
         // dají tentýž soubor a duplicitu odfiltruje contains().
         for (const QString &variant : {ext, ext.toUpper()}) {
             const QFileInfo candidate(dir.filePath(base + variant));
-            if (candidate.exists() && candidate.isFile()) {
+            if (candidate.exists() && candidate.isFile() && !isSourceCode(candidate)) {
                 // Skutečný NÁZEV souboru na disku — na case-insensitive systému
                 // souborů (macOS/Windows) najde exists() soubor i přes kandidátní
                 // cestu s "vymyšleným" velikostí písmen (základ zdroje + přípona ze
@@ -136,8 +160,8 @@ QStringList CompanionIndex::companionsOf(const QString &filePath) const
     const QFileInfo source(filePath);
     const QString sourceSuffix = QStringLiteral(".") + source.suffix();
 
-    // PDF se nikdy nepáruje — ani jako zdroj, ani jako cíl.
-    if (isPdfFile(sourceSuffix)) {
+    // PDF ani dokumenty se nikdy nepárují — ani jako zdroj, ani jako cíl.
+    if (isPdfFile(sourceSuffix) || isViewableDocument(sourceSuffix)) {
         return {};
     }
 
@@ -145,6 +169,9 @@ QStringList CompanionIndex::companionsOf(const QString &filePath) const
     for (const QString &candidate : m_byKey.value(indexKey(source))) {
         // Stejná přípona = zdroj sám (stejná logika jako findCompanions()).
         if (QFileInfo(candidate).suffix().compare(source.suffix(), Qt::CaseInsensitive) == 0) {
+            continue;
+        }
+        if (isSourceCode(QFileInfo(candidate))) {
             continue;
         }
         companions.append(candidate);

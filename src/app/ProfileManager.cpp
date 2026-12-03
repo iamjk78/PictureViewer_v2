@@ -194,6 +194,20 @@ bool ProfileManager::isPathInsideProfilesDir(const QString &path) const
     return target != base && target.startsWith(base + QLatin1Char('/'));
 }
 
+bool ProfileManager::sharesDirectory(const QString &name, const QString &except) const
+{
+    auto folded = [](const QString &s) {
+        return s.normalized(QString::NormalizationForm_C).toCaseFolded();
+    };
+    const QString wanted = folded(name);
+    for (const QString &profile : m_profiles) {
+        if (profile != except && folded(profile) == wanted) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // ── Kopírování adresáře ────────────────────────────────────────────────────────
 
 bool ProfileManager::copyDir(const QString &src, const QString &dst) const
@@ -232,7 +246,7 @@ bool ProfileManager::createProfile(const QString &name, bool copyFromActive)
         m_lastError = QStringLiteral("Neplatný název profilu.");
         return false;
     }
-    if (m_profiles.contains(name)) {
+    if (sharesDirectory(name)) {
         m_lastError = QStringLiteral("Profil s tímto názvem již existuje.");
         return false;
     }
@@ -270,7 +284,7 @@ bool ProfileManager::renameProfile(const QString &oldName, const QString &newNam
         m_lastError = QStringLiteral("Neplatný název profilu.");
         return false;
     }
-    if (m_profiles.contains(newName)) {
+    if (sharesDirectory(newName, oldName)) {
         m_lastError = QStringLiteral("Profil s tímto názvem již existuje.");
         return false;
     }
@@ -288,6 +302,9 @@ bool ProfileManager::renameProfile(const QString &oldName, const QString &newNam
 
     const int idx = m_profiles.indexOf(oldName);
     m_profiles[idx] = newName;
+    if (m_startupProfile == oldName) {
+        m_startupProfile = newName;
+    }
     if (m_activeProfile == oldName) {
         m_activeProfile = newName;
     }
@@ -313,7 +330,11 @@ bool ProfileManager::deleteProfile(const QString &name)
         m_lastError = QStringLiteral("Neplatná cesta profilu — smazání zrušeno.");
         return false;
     }
-    QDir(dir).removeRecursively();
+    // Kolize vzniklá ve starší verzi: adresář patří i jinému profilu — jen
+    // odebrat ze seznamu.
+    if (!sharesDirectory(name, name)) {
+        QDir(dir).removeRecursively();
+    }
 
     m_profiles.removeAll(name);
 
@@ -337,7 +358,7 @@ bool ProfileManager::duplicateProfile(const QString &srcName, const QString &new
         m_lastError = QStringLiteral("Neplatný název profilu.");
         return false;
     }
-    if (m_profiles.contains(newName)) {
+    if (sharesDirectory(newName)) {
         m_lastError = QStringLiteral("Profil s tímto názvem již existuje.");
         return false;
     }

@@ -4,6 +4,7 @@
 
 #include "core/PdfHandler.hpp"
 
+#include "core/SafeImage.hpp"
 #include <QBrush>
 #include <QContextMenuEvent>
 #include <QGraphicsPixmapItem>
@@ -19,6 +20,7 @@
 #include <QScrollBar>
 #include <QSize>
 #include <QTimer>
+#include <QFileInfo>
 #include <QTransform>
 #include <QWheelEvent>
 
@@ -67,6 +69,18 @@ ImageView::ImageView(QWidget *parent)
     m_pdfRerenderTimer->setInterval(250);
     connect(m_pdfRerenderTimer, &QTimer::timeout, this, &ImageView::rerenderPdfForZoom);
 
+    // Vykreslení stránky běží na UI vlákně a nejde přerušit — u větších PDF se
+    // proto počká, jestli uživatel nelistuje dál. Jiný obsah PDF uvolní, takže
+    // opožděný časovač nic neudělá.
+    m_pdfFirstRenderTimer = new QTimer(this);
+    m_pdfFirstRenderTimer->setSingleShot(true);
+    m_pdfFirstRenderTimer->setInterval(250);
+    connect(m_pdfFirstRenderTimer, &QTimer::timeout, this, [this] {
+        if (isPdfLoaded() && !m_hasContent) {
+            renderPdfPage(m_currentPdfPage);
+        }
+    });
+
     fitToWindow();
 }
 
@@ -80,6 +94,7 @@ void ImageView::clearImage()
     m_pdfHandler->unload();
     m_pdfRerenderTimer->stop();
     m_pixmapItem->setPixmap(createPlaceholderPixmap());
+    m_image = {};
     m_scene->setSceneRect(m_pixmapItem->boundingRect());
     m_zoomLevel = 1.0;
     m_manuallyZoomed = false;
@@ -102,7 +117,9 @@ bool ImageView::loadImage(const QString &path)
 {
     // QImageReader s autoTransform aplikuje EXIF orientaci (fotky z mobilu);
     // prosté QPixmap(path) ji ignoruje.
-    QImageReader reader(path);
+    QBuffer buffer;
+    QImageReader reader;
+    setImageSource(reader, buffer, path);
     reader.setAutoTransform(true);
     return setImage(reader.read());
 }
@@ -133,8 +150,12 @@ bool ImageView::loadAnimation(const QString &path)
     m_pdfHandler->unload();
     m_pdfRerenderTimer->stop();
 
+    // Jednosnímkový GIF je obyčejný obrázek (jde otočit a oříznout). Zjistí se
+    // z prvního snímku — imageCount() by přečetl celý soubor.
+    QImageReader probe(path);
+    const bool animated = !probe.read().isNull() && probe.canRead();
     m_movie = new QMovie(path, QByteArray(), this);
-    if (!m_movie->isValid()) {
+    if (!animated || !m_movie->isValid()) {
         stopAnimation();
         return false;
     }
@@ -145,6 +166,7 @@ bool ImageView::loadAnimation(const QString &path)
         m_pixmapItem->setPixmap(m_movie->currentPixmap());
     });
 
+    m_image = {};
     m_movie->jumpToFrame(0);
     m_pixmapItem->setPixmap(m_movie->currentPixmap());
     m_scene->setSceneRect(m_pixmapItem->boundingRect());
@@ -172,6 +194,7 @@ void ImageView::showImageReset(const QImage &image)
     if (m_cropMode) { exitCropMode(); }
     m_hasCrop = false;
     m_pixmapItem->setPixmap(QPixmap::fromImage(image));
+    m_image = image;
     m_scene->setSceneRect(m_pixmapItem->boundingRect());
     m_zoomLevel = 1.0;
     m_manuallyZoomed = false;
@@ -285,7 +308,12 @@ void ImageView::rotateBy(int degrees)
 
     QTransform rotation;
     rotation.rotate(degrees);
-    m_pixmapItem->setPixmap(current.transformed(rotation, Qt::SmoothTransformation));
+    if (!m_image.isNull()) {
+        m_image = m_image.transformed(rotation, Qt::SmoothTransformation);
+        m_pixmapItem->setPixmap(QPixmap::fromImage(m_image));
+    } else {
+        m_pixmapItem->setPixmap(current.transformed(rotation, Qt::SmoothTransformation));
+    }
     m_scene->setSceneRect(m_pixmapItem->boundingRect());
     setTransform(QTransform());
     applyInitialFit();
@@ -304,8 +332,12 @@ void ImageView::rotateRight()
 
 QImage ImageView::displayedImage() const
 {
-    if (!m_hasContent && !isPdfLoaded()) {
+    // Platí i pro PDF před prvním vykreslením — placeholder není obsah.
+    if (!m_hasContent) {
         return {};
+    }
+    if (!m_image.isNull()) {
+        return m_image;
     }
     const QPixmap pixmap = m_pixmapItem->pixmap();
     return pixmap.isNull() ? QImage() : pixmap.toImage();
@@ -374,6 +406,9 @@ void ImageView::applyCropFromViewport(const QRect &viewportRect)
         return;
     }
 
+    if (!m_image.isNull()) {
+        m_image = m_image.copy(itemRect.toRect());
+    }
     m_pixmapItem->setPixmap(cropped);
     m_scene->setSceneRect(m_pixmapItem->boundingRect());
     m_hasCrop = true;
@@ -548,7 +583,18 @@ bool ImageView::loadPdf(const QString &path)
     }
 
     m_currentPdfPage = 0;
-    renderPdfPage(0);
+    m_pdfFirstRenderTimer->stop();
+    if (QFileInfo(path).size() > 1024 * 1024) {
+        // Pod novým souborem nesmí zůstat obrázek toho předchozího.
+        m_pdfRerenderTimer->stop();
+        m_pixmapItem->setPixmap(createPlaceholderPixmap());
+    m_image = {};
+        m_scene->setSceneRect(m_pixmapItem->boundingRect());
+        m_hasContent = false;
+        m_pdfFirstRenderTimer->start();
+    } else {
+        renderPdfPage(0);
+    }
     return true;
 }
 
@@ -599,7 +645,7 @@ QSize ImageView::pdfRenderSize(int pageIndex, int targetWidth) const
 
 void ImageView::rerenderPdfForZoom()
 {
-    if (!isPdfLoaded() || m_pixmapItem->pixmap().isNull()) {
+    if (!isPdfLoaded() || !m_hasContent || m_pixmapItem->pixmap().isNull()) {
         return;
     }
 
@@ -627,6 +673,7 @@ void ImageView::rerenderPdfForZoom()
     const qreal ratio = static_cast<qreal>(image.width()) / currentWidth;
 
     m_pixmapItem->setPixmap(QPixmap::fromImage(image));
+    m_image = image;
     m_scene->setSceneRect(m_pixmapItem->boundingRect());
 
     const qreal newScale = scale / ratio;

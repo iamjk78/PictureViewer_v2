@@ -4,7 +4,12 @@
 #include "core/ExifThumbnail.hpp"
 #include "core/ImageSaveFormat.hpp"
 #include "core/ImageFormats.hpp"
+#include "core/CloudFile.hpp"
+#include "core/MailMessage.hpp"
+#include "core/SystemThumbnail.hpp"
+#include "core/TextDocument.hpp"
 
+#include "core/SafeImage.hpp"
 #include <QCryptographicHash>
 #include <QDir>
 #include <QElapsedTimer>
@@ -13,6 +18,8 @@
 #include <QImage>
 #include <QImageReader>
 #include <QPainter>
+#include <QPainterPath>
+#include <QTextDocument>
 #include <QPdfDocument>
 #include <QThread>
 
@@ -127,6 +134,38 @@ void ThumbnailWorker::run()
     finish();
 }
 
+namespace {
+
+QImage cloudThumbnail(const QString &suffix)
+{
+    QImage page(ThumbnailWorker::ThumbnailSize * 3 / 4, ThumbnailWorker::ThumbnailSize,
+                QImage::Format_RGB32);
+    page.fill(QColor(0xe8, 0xe8, 0xe8));
+    QPainter painter(&page);
+    painter.setRenderHint(QPainter::Antialiasing);
+
+    QPainterPath cloud;
+    cloud.setFillRule(Qt::WindingFill);
+    const qreal w = page.width();
+    const qreal h = page.height();
+    cloud.addEllipse(QPointF(w * 0.36, h * 0.43), w * 0.16, w * 0.16);
+    cloud.addEllipse(QPointF(w * 0.55, h * 0.38), w * 0.21, w * 0.21);
+    cloud.addEllipse(QPointF(w * 0.70, h * 0.45), w * 0.14, w * 0.14);
+    cloud.addRoundedRect(QRectF(w * 0.20, h * 0.42, w * 0.64, w * 0.19), w * 0.09, w * 0.09);
+    painter.fillPath(cloud.simplified(), QColor(0x6b, 0x8c, 0xb8));
+
+    QFont font = painter.font();
+    font.setPixelSize(page.height() / 9);
+    font.setBold(true);
+    painter.setFont(font);
+    painter.setPen(QColor(0x30, 0x30, 0x30));
+    painter.drawText(QRect(0, page.height() * 2 / 3, page.width(), page.height() / 5),
+                     Qt::AlignCenter, suffix.toUpper());
+    return page;
+}
+
+} // namespace
+
 // Cesta cache souboru: <dir>/ab/<sha1>.thumb
 // Klíč obsahuje mtime a velikost — změna souboru = jiný klíč, stará položka
 // přirozeně přestane dostávat hity. Dvě úrovně adresářů kvůli velkým složkám.
@@ -162,6 +201,11 @@ QImage ThumbnailWorker::loadThumbnail(const QString &path) const
         }
     }
 
+    // Nestažený soubor: jen značka cloudu, do cache se neukládá.
+    if (isCloudOnly(path)) {
+        return cloudThumbnail(QFileInfo(path).suffix());
+    }
+
     QElapsedTimer generateTimer;
     generateTimer.start();
     const QImage thumbnail = generateThumbnail(path);
@@ -187,7 +231,7 @@ bool ThumbnailWorker::warmOne(const QString &path) const
         return false;   // nemá se kam ukládat — zahřívání by nemělo smysl
     }
     const QString cacheFile = cacheFilePath(path);
-    if (QFile::exists(cacheFile)) {
+    if (QFile::exists(cacheFile) || isCloudOnly(path)) {
         return false;
     }
     QElapsedTimer generateTimer;
@@ -204,9 +248,84 @@ bool ThumbnailWorker::warmOne(const QString &path) const
     return true;
 }
 
+namespace {
+
+// Převod cizího HTML na text nesmí nic načíst: <link rel=stylesheet> by jinak
+// otevřel libovolný soubor, na Windows i na cizím serveru (únik přihlášení).
+class OfflineDocument : public QTextDocument
+{
+protected:
+    QVariant loadResource(int, const QUrl &) override { return QByteArray(""); }
+};
+
+// Miniatura textového dokumentu: začátek obsahu na bílé "stránce" a přípona.
+QImage textThumbnail(const QString &path, const QString &suffix)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    const bool isMail = isMailFile(suffix);
+    if (isMail && file.size() > 30 * 1024 * 1024) {
+        return {};
+    }
+    const bool isHtml = suffix.startsWith(QLatin1String(".htm"), Qt::CaseInsensitive);
+    const QByteArray data = isMail ? file.readAll() : file.read(isHtml ? 512 * 1024 : 4096);
+    QString text;
+    if (isMail) {
+        const auto message = suffix.compare(QLatin1String(".msg"), Qt::CaseInsensitive) == 0
+                                 ? mail::parseMsg(data) : mail::parseEml(data);
+        if (!message) {
+            return {};
+        }
+        text = message->subject + QStringLiteral("\n\n") + message->from + QStringLiteral("\n\n")
+               + message->plainBody;
+    } else {
+        text = textdoc::decodeText(data);
+    }
+    if (isHtml) {
+        OfflineDocument document;
+        document.setHtml(textdoc::stripScriptsAndStyles(text).left(20000));
+        text = document.toPlainText().trimmed();
+    }
+
+    QImage page(ThumbnailWorker::ThumbnailSize * 3 / 4, ThumbnailWorker::ThumbnailSize,
+                QImage::Format_RGB32);
+    page.fill(Qt::white);
+    QPainter painter(&page);
+    QFont font = painter.font();
+    font.setPixelSize(qMax(8, page.height() / 20));
+    painter.setFont(font);
+    painter.setPen(QColor(0x30, 0x30, 0x30));
+    painter.drawText(page.rect().adjusted(6, 6, -6, -6),
+                     Qt::AlignLeft | Qt::AlignTop | (isMail ? Qt::TextWordWrap : 0),
+                     text.left(1200));
+
+    font.setPixelSize(page.height() / 9);
+    font.setBold(true);
+    painter.setFont(font);
+    const QRect badge(0, page.height() * 4 / 5, page.width(), page.height() / 5);
+    painter.fillRect(badge, QColor(0x45, 0x55, 0x6b));
+    painter.setPen(Qt::white);
+    painter.drawText(badge, Qt::AlignCenter, suffix.mid(1).toUpper());
+    return page;
+}
+
+} // namespace
+
 QImage ThumbnailWorker::generateThumbnail(const QString &path) const
 {
     const QString suffix = "." + QFileInfo(path).suffix();
+
+#ifdef Q_OS_MACOS
+    if (isOfficeFile(suffix)) {
+        return systemThumbnail(path, ThumbnailSize);
+    }
+#endif
+
+    if (isTextDocumentFile(suffix)) {
+        return textThumbnail(path, suffix);
+    }
 
     if (isPdfFile(suffix)) {
         QPdfDocument doc;
@@ -249,7 +368,9 @@ QImage ThumbnailWorker::generateThumbnail(const QString &path) const
         }
     }
 
-    QImageReader reader(path);
+    QBuffer buffer;
+    QImageReader reader;
+    setImageSource(reader, buffer, path);
     reader.setAutoTransform(true);   // EXIF orientace
 
     // Zmenšené dekódování: u JPEG dekodér čte výrazně méně dat a je ~8× rychlejší

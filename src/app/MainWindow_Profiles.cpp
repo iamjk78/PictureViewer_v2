@@ -105,6 +105,9 @@ void MainWindow::refreshProfileMenu()
 
 void MainWindow::switchProfile(const QString &profileName)
 {
+    if (m_batchRunning) {
+        return;   // probíhá hromadná operace (na macOS jde menu i přes dialog průběhu)
+    }
     if (profileName == m_profileManager->activeProfile()) {
         return;
     }
@@ -203,6 +206,9 @@ void MainWindow::switchProfile(const QString &profileName)
     m_enableImagesAction->setChecked(m_settingsManager->enableImages());
     m_enableVideosAction->setChecked(m_settingsManager->enableVideos());
     m_enablePdfProcessingAction->setChecked(m_settingsManager->enablePdfProcessing());
+    for (QAction *action : std::as_const(m_documentTypeActions)) {
+        action->setChecked(m_settingsManager->documentTypeEnabled(action->data().toString()));
+    }
 
     // Aktualizovat cache miniatur pro nový profil
     m_thumbnailPanel->setDiskCache(m_settingsManager->thumbnailCacheEnabled(),
@@ -236,6 +242,9 @@ void MainWindow::switchProfile(const QString &profileName)
 
 void MainWindow::manageProfiles()
 {
+    if (m_batchRunning) {
+        return;   // probíhá hromadná operace (na macOS jde menu i přes dialog průběhu)
+    }
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Správa profilů"));
     dialog.resize(360, 320);

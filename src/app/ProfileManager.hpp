@@ -47,6 +47,9 @@ private:
     void load();
     void save();
     bool isPathInsideProfilesDir(const QString &path) const;
+    // Patří jiný profil (než except) na stejný adresář? Disky ve Windows i macOS
+    // nerozlišují velikost písmen ani skládání diakritiky.
+    bool sharesDirectory(const QString &name, const QString &except = {}) const;
     bool copyDir(const QString &src, const QString &dst) const;
 
     QString     m_appConfigDir;

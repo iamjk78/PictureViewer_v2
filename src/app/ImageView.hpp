@@ -1,11 +1,11 @@
 #pragma once
 
 #include <QGraphicsView>
+#include <QImage>
 #include <memory>
 
 class QGraphicsPixmapItem;
 class QGraphicsScene;
-class QImage;
 class QContextMenuEvent;
 class QKeyEvent;
 class QMouseEvent;
@@ -113,6 +113,9 @@ private:
 
     QGraphicsScene *m_scene;
     QGraphicsPixmapItem *m_pixmapItem;
+    // Zobrazený obrázek v původní bitové hloubce — pixmapa je jen 8bitová, a
+    // ukládat se musí z tohoto. Prázdný u GIFu a zástupného obrázku.
+    QImage m_image;
     double m_zoomLevel;
     bool m_manuallyZoomed;
     bool m_hasContent = false;   // je zobrazen skutečný obrázek (ne placeholder)?
@@ -125,6 +128,7 @@ private:
     std::unique_ptr<PdfHandler> m_pdfHandler;
     int m_currentPdfPage;
     QTimer *m_pdfRerenderTimer = nullptr;
+    QTimer *m_pdfFirstRenderTimer = nullptr;   // odložené první vykreslení velkého PDF
     QMovie *m_movie = nullptr;   // aktivní animovaný GIF (jinak nullptr)
 };
 

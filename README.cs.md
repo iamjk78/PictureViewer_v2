@@ -12,6 +12,14 @@ Multiplatformní prohlížeč obrázků a PDF napsaný v C++20 / Qt6. Aktuální
   Qt pluginů (JPG, PNG, GIF, BMP, WEBP, TIFF a podle prostředí i HEIC, HEIF,
   SVG, JP2…)
 - **Animované GIFy** přehrávané přes QMovie
+- **Dokumenty** — Word, Excel a PowerPoint (na macOS přes Quick Look, na
+  Windows přes nainstalovaný Microsoft Office, až po stisku tlačítka Zobrazit náhled), dále HTML, TXT, CSV, JSON, Markdown a uložené
+  e-maily EML a MSG (bez Outlooku, přílohy se jen vypíšou) přímo v aplikaci; každý typ
+  lze v Nastavení zapnout nebo vypnout. Na Windows se miniatura Office souboru
+  objeví po zobrazení náhledu a vydrží do dalšího načtení složky. Na macOS zobrazuje HTML systémový WebKit s vypnutými skripty
+  a zablokovaným přístupem na síť. Dokumenty se nepárují se stejnojmennými soubory
+- **Soubory jen v cloudu** (OneDrive, iCloud) se po zastavení na nich stáhnou na pozadí a
+  zobrazí; místo miniatury mají značku mraku, aby se kvůli panelu nic nestahovalo
 - Prohlížení PDF dokumentů s listováním stránek; **PDF toolbar** s tlačítky ◀/▶,
   indikátorem strany, skokem na konkrétní stranu a snímkem stránky jako JPEG
 - Přibližování a posun obrázků (zoom, pan) + **indikátor zoomu** ve status baru

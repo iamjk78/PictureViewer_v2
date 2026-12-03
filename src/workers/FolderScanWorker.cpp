@@ -25,6 +25,7 @@ FolderScanWorker::FolderScanWorker(const SettingsManager *settings, QString fold
     // platný. run() pak běží čistě nad vlastními členy.
     if (settings != nullptr) {
         m_includePdf    = settings->enablePdfProcessing();
+        m_documentExtensions = settings->enabledDocumentExtensions();
         m_includeImages = settings->enableImages();
         m_includeVideos = settings->enableVideos();
         m_sortKey       = static_cast<SortKey>(settings->sortKey());
@@ -57,7 +58,7 @@ void FolderScanWorker::run()
     scanTimer.start();
     int batches = 0;
     try {
-        ImageCatalog catalog;
+        ImageCatalog catalog(m_documentExtensions);
         QStringList paths;
         if (m_sortKey == SortKey::Name) {
             // Řazení podle jména nepotřebuje stat() souborů, takže se výpis

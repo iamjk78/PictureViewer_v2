@@ -68,6 +68,10 @@ public:
     int generation() const { return m_generation; }
 
     // Aktualizuje miniaturu videa (voláno z VideoThumbnailWorker přes MainWindow).
+    // První stránka převedeného kancelářského dokumentu.
+    void setDocumentThumbnail(const QString &path, const QImage &image);
+    // Soubor se stáhl z cloudu — udělat miniaturu znovu.
+    void refreshThumbnail(const QString &path);
     void setVideoThumbnail(int generation, const QString &path, const QImage &image);
 
     // Cancel the running worker and disconnect all its signals.
@@ -170,6 +174,7 @@ private:
     void emitWantedVideos();
     void updateWarmupProgress();
     void countItem(const QString &path, int delta);
+    QIcon documentIcon(const QString &suffix);
 
     static constexpr int kWarmupIdleMs = 5000;        // klid před zahřátím obrázků
     static constexpr int kVideoWarmupIdleMs = 30000;  // "plný klid" před zahřátím videí
@@ -222,6 +227,7 @@ private:
     QStringList m_lastWantedVideos;
     QTimer *m_updateTimer = nullptr;
     int m_generation;
+    QHash<QString, QIcon> m_documentIcons;   // podle přípony
     QIcon m_playIcon;   // placeholder videa; QStyle::standardIcon je drahé, vyrábí se jednou
     bool m_shuttingDown = false;
     DisplayMode m_displayMode = DisplayMode::Vertical;

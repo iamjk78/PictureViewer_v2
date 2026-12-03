@@ -9,6 +9,7 @@
 #include "app/PredefinedColors.hpp"
 #include "app/ScreenCapture.hpp"
 #include "app/SettingsManager.hpp"
+#include "core/CloudFile.hpp"
 #include "core/ImageFormats.hpp"
 #include "app/SlideshowController.hpp"
 #include "app/ThumbnailPanel.hpp"
@@ -856,13 +857,23 @@ void MainWindow::onPlayVideo()
 
     const QString imagePath = m_imagePaths.at(m_currentIndex);
     QString videoPath;
+    // Video "se stejným názvem" patří jen k obrázkům, ne k dokumentům.
+    if (isViewableDocument(QStringLiteral(".") + QFileInfo(imagePath).suffix())) {
+        return;
+    }
 
     if (!VideoPlayer::findVideoFile(imagePath, videoPath)) {
         m_statusLabel->setText(tr("Video se stejným názvem neexistuje."));
         return;
     }
 
+    if (isCloudOnly(videoPath)) {
+        m_statusLabel->setText(tr("Video je jen v cloudu — nejdřív ho stáhněte."));
+        return;
+    }
+
     disableImageBrowsing();
+    suspendVideoThumbnails();   // dva QMediaPlayery naráz umí na macOS spadnout
     m_centralStack->setCurrentWidget(m_videoPlayer);
     m_videoPlayer->playFile(videoPath);
     m_statusLabel->setText(tr("Přehrávám: %1").arg(QFileInfo(videoPath).fileName()));

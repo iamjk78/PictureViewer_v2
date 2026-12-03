@@ -4,7 +4,10 @@
 #include "app/ImageLoader.hpp"
 #include "app/ImageView.hpp"
 #include "app/MainWindow.hpp"
+#include "app/CloudDownloader.hpp"
+#include "app/DocumentView.hpp"
 #include "app/MetadataPanel.hpp"
+#include "app/OfficeConverter.hpp"
 #include "app/ScreenCapture.hpp"
 #include "app/SettingsManager.hpp"
 #include "app/SlideshowController.hpp"
@@ -165,7 +168,28 @@ MainWindow::MainWindow(QWidget *parent)
     m_videoPlayer  = new VideoPlayer(m_settingsManager.get(), this);
     m_centralStack->addWidget(m_imageView);
     m_centralStack->addWidget(m_videoPlayer);
+    m_documentView = new DocumentView(this);
+    m_centralStack->addWidget(m_documentView);
+    connect(m_documentView, &DocumentView::scrolledPastEnd, this, [this](bool forward) {
+        if (forward) {
+            showNextImage();
+        } else {
+            showPreviousImage();
+        }
+    });
     setCentralWidget(m_centralStack);
+
+    m_cloudDownloader = new CloudDownloader(this);
+    connect(m_cloudDownloader, &CloudDownloader::finished,
+            this, &MainWindow::onCloudDownloadFinished);
+
+    m_officeConverter = new OfficeConverter(this);
+    connect(m_documentView, &DocumentView::promptAccepted,
+            this, &MainWindow::startOfficePreview);
+    connect(m_officeConverter, &OfficeConverter::converted,
+            this, &MainWindow::onOfficeConverted);
+    connect(m_officeConverter, &OfficeConverter::failed,
+            this, &MainWindow::onOfficeConversionFailed);
 
     connect(m_videoPlayer, &VideoPlayer::stopped,
             this, &MainWindow::onVideoStopped);
@@ -248,7 +272,9 @@ MainWindow::MainWindow(QWidget *parent)
     m_videoThumbResumeTimer->setSingleShot(true);
     m_videoThumbResumeTimer->setInterval(1200);
     connect(m_videoThumbResumeTimer, &QTimer::timeout, this, [this] {
-        if (m_videoThumbnailWorker != nullptr) {
+        if (m_batchRunning) {
+            m_videoThumbResumeTimer->start();   // zkusit po dávce
+        } else if (m_videoThumbnailWorker != nullptr) {
             m_videoThumbnailWorker->resume();
         }
     });
@@ -283,7 +309,10 @@ MainWindow::MainWindow(QWidget *parent)
                                    m_settingsManager->effectiveThumbnailCacheDir());
 
     // Vyčistit cache náhledů pokud překročila limit (500 MB)
-    ThumbnailCacheManager::cleanupIfNeeded(m_settingsManager->effectiveThumbnailCacheDir());
+    // Na pozadí: projít stovky MB cache (i na síti) by zdrželo start.
+    QThreadPool::globalInstance()->start([dir = m_settingsManager->effectiveThumbnailCacheDir()] {
+        ThumbnailCacheManager::cleanupIfNeeded(dir);
+    });
 
     connect(m_thumbnailPanel, &ThumbnailPanel::imageSelected, this, &MainWindow::showImage);
     connect(m_slideshowController, &SlideshowController::nextImageRequested, this, &MainWindow::showNextImage);
@@ -592,7 +621,7 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
             // Načítání složky běží — Esc ho přeruší (místo zavření aplikace).
             cancelScan();
         } else if (m_galleryGridActive
-                   && m_centralStack->currentWidget() == m_imageView) {
+                   && m_centralStack->currentWidget() != m_thumbnailPanel) {
             // V režimu Galerie se Esc vrací z obrázku zpět do mřížky
             showGalleryGrid();
         } else {
@@ -610,7 +639,8 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
         return;
     case Qt::Key_PageDown:
         // PDF page down
-        if (m_imageView->nextPage()) {
+        if (m_centralStack->currentWidget() == m_documentView
+                ? m_documentView->pageDown() : m_imageView->nextPage()) {
             event->accept();
             return;
         }
@@ -620,7 +650,8 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
         return;
     case Qt::Key_PageUp:
         // PDF page up
-        if (m_imageView->previousPage()) {
+        if (m_centralStack->currentWidget() == m_documentView
+                ? m_documentView->pageUp() : m_imageView->previousPage()) {
             event->accept();
             return;
         }
@@ -684,7 +715,13 @@ void MainWindow::showImageContextMenu(const QPoint &globalPos)
 #if defined(Q_OS_MACOS)
             QProcess::startDetached("open", {"-R", currentPath});
 #elif defined(Q_OS_WIN)
-            QProcess::startDetached("explorer", {"/select,", QDir::toNativeSeparators(currentPath)});
+            // Plná cesta (jinak by se mohl spustit „explorer.exe“ z aktuální složky)
+            // a uvozovky, aby čárka v názvu nerozbila parametr.
+            QProcess explorer;
+            explorer.setProgram(qEnvironmentVariable("SystemRoot") + QStringLiteral("/explorer.exe"));
+            explorer.setNativeArguments(
+                QStringLiteral("/select,\"%1\"").arg(QDir::toNativeSeparators(currentPath)));
+            explorer.startDetached();
 #else
             QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(currentPath).absolutePath()));
 #endif
@@ -1335,6 +1372,22 @@ void MainWindow::setupMenu()
     connect(m_enablePdfProcessingAction, &QAction::toggled, this, &MainWindow::onEnablePdfProcessingToggled);
     settingsMenu->addAction(m_enablePdfProcessingAction);
 
+    QMenu *documentsMenu = settingsMenu->addMenu(tr("Dokumenty"));
+    for (const DocumentType &type : documentTypes()) {
+        const QString id = QLatin1String(type.id);
+        QAction *action = documentsMenu->addAction(tr(type.label));
+        action->setData(id);
+        action->setCheckable(true);
+        action->setChecked(m_settingsManager->documentTypeEnabled(id));
+        connect(action, &QAction::toggled, this, [this, id](bool checked) {
+            m_settingsManager->setDocumentTypeEnabled(id, checked);
+            if (!m_currentFolder.isEmpty()) {
+                loadFolder(m_currentFolder);
+            }
+        });
+        m_documentTypeActions.append(action);
+    }
+
     updateConfirmationActionState();
 
     // ── Nápověda ──────────────────────────────────────────────────────────────
@@ -1439,6 +1492,7 @@ void MainWindow::onUpdateAvailable(const QString &version, const QString &notes,
     QMessageBox box(this);
     box.setWindowTitle(tr("Dostupná aktualizace"));
     box.setIcon(QMessageBox::Information);
+    box.setTextFormat(Qt::PlainText);   // číslo verze přichází ze sítě
     box.setText(tr("Je dostupná verze %1 (máte %2).")
                     .arg(version, QCoreApplication::applicationVersion()));
     if (!notes.trimmed().isEmpty()) {

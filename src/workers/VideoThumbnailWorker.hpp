@@ -47,6 +47,8 @@ public:
     // AVPlayerItem a shazují aplikaci — viz komentář v suspend().
     void suspend();
     void resume();
+    // Soubor se mezitím stáhl z cloudu — smí se zkusit znovu.
+    void forget(const QString &path) { m_attempted.remove(path); }
 
     // Nastavení diskové cache se dá měnit za běhu (menu Nastavení → Cache
     // miniatur). Bez toho by generátor zůstal u hodnot z konstruktoru a psal

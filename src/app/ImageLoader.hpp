@@ -1,11 +1,16 @@
 #pragma once
 
 #include <QCache>
+#include <QHash>
 #include <QImage>
 #include <QList>
 #include <QObject>
 #include <QSet>
 #include <QString>
+#include <QThreadPool>
+
+#include <atomic>
+#include <memory>
 
 template <typename T>
 class QFutureWatcher;
@@ -51,6 +56,19 @@ public:
     // spojení); čekající přednačtení naváže po obnovení.
     void setPrefetchPaused(bool paused);
 
+    // Uživatel přešel jinam: dosud nezahájená dekódování se přeskočí (znovu
+    // vyžádaná cesta se samozřejmě dekóduje).
+    void skipPending();
+
+    // Soubor se přejmenoval, přesunul nebo přepsal — obrázek pod cestou neplatí.
+    void invalidate(const QString &path) { m_cache.remove(path); }
+    // Otisk, se kterým byl obrázek v cache dekódován (prázdný = v cache není).
+    QString cachedStamp(const QString &path) const
+    {
+        const Entry *entry = m_cache.object(path);
+        return entry != nullptr ? entry->stamp : QString();
+    }
+
     // Zastaví doručování výsledků; běžící dekódování doběhne naprázdno.
     void shutdown();
 
@@ -75,12 +93,16 @@ private:
     struct Decoded {
         QImage image;
         QString stamp;
+        bool skipped = false;
     };
 
     void startDecode(const QString &path);
     void validateAsync(const QString &path, const QString &stamp);
     void startPendingPrefetch();
 
+    // Vlastní fond: ve společném by zobrazovaný obrázek čekal za vším ostatním.
+    QThreadPool m_pool;
+    QHash<QString, std::shared_ptr<std::atomic<bool>>> m_skip;   // k rozpracovaným cestám
     QCache<QString, Entry> m_cache;
     QSet<QString> m_inFlight;
     QSet<QString> m_validating;

@@ -28,6 +28,9 @@
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QImage>
+#include <QPainter>
+#include <QPdfWriter>
+#include <QRandomGenerator>
 #include <QAbstractButton>
 #include <QComboBox>
 #include <QPushButton>
@@ -43,15 +46,27 @@
 #include <QThread>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QStackedWidget>
+#include <QTableWidget>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTextBrowser>
+#include <QTextDocument>
 #include <QTemporaryDir>
 
 #include "ExifTestData.hpp"
 #include "app/BatchProgress.hpp"
+#include "app/DocumentView.hpp"
+#include "app/OfficeConverter.hpp"
 #include "app/ImageLoader.hpp"
 #include "app/ImageView.hpp"
 #include "app/MainWindow.hpp"
 #include "app/ResizeDialog.hpp"
 #include "app/ThumbnailPanel.hpp"
+#ifdef Q_OS_MACOS
+#include "app/WebPreviewView.hpp"
+#endif
+#include "core/CloudFile.hpp"
 #include "core/FileStampIndex.hpp"
 #include "workers/FolderScanWorker.hpp"
 #include "workers/VideoThumbnailWorker.hpp"
@@ -347,6 +362,356 @@ private slots:
 
         window.close();
     }
+
+    // ── Dokumenty ────────────────────────────────────────────────────────────
+    // Textový dokument se zobrazí v DocumentView, jde smazat klávesou D a po
+    // přechodu na obrázek se centrální plocha vrátí zpět.
+    void documents_areShownAndCanBeDeleted()
+    {
+        writeConfigForDelete();
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        makeImages(dir.path(), 1);
+        QFile csv(dir.filePath("a.csv"));
+        QVERIFY(csv.open(QIODevice::WriteOnly));
+        csv.write("x;y\n1;2\n");
+        csv.close();
+
+        MainWindow window;
+        window.show();
+        window.openFile(csv.fileName());
+
+        auto *panel = window.findChild<ThumbnailPanel *>();
+        auto *view = window.findChild<DocumentView *>();
+        QVERIFY(panel != nullptr && view != nullptr);
+        auto *stack = qobject_cast<QStackedWidget *>(window.centralWidget());
+        QVERIFY(stack != nullptr);
+        QTRY_COMPARE_WITH_TIMEOUT(panel->count(), 2, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(!statusMentions(window, QStringLiteral("Načítám složku…")), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(stack->currentWidget(), static_cast<QWidget *>(view), 5000);
+        auto *table = view->findChild<QTableWidget *>();
+        QCOMPARE(table->rowCount(), 2);
+        QCOMPARE(table->columnCount(), 2);
+
+        panel->clearSelection();
+        QTest::keyClick(&window, Qt::Key_D);
+        QTRY_VERIFY_WITH_TIMEOUT(!QFile::exists(dir.filePath("a.csv")), 5000);
+        QVERIFY(QFile::exists(dir.filePath("img_1.jpg")));
+        QTRY_VERIFY_WITH_TIMEOUT(stack->currentWidget() != view, 5000);
+        window.close();
+    }
+
+    // Obrázek, který se nepodaří načíst, nesmí nechat v zobrazení předchozí
+    // (ten by šel „Uložit“ přes něj).
+    void brokenImage_doesNotKeepPreviousPicture()
+    {
+        writeConfigForDelete();
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        makeImages(dir.path(), 1);
+        QFile broken(dir.filePath("zz.jpg"));
+        QVERIFY(broken.open(QIODevice::WriteOnly));
+        broken.write("toto neni obrazek");
+        broken.close();
+
+        MainWindow window;
+        window.show();
+        window.openFile(dir.filePath("img_1.jpg"));
+        auto *view = window.findChild<ImageView *>();
+        auto *panel = window.findChild<ThumbnailPanel *>();
+        QTRY_COMPARE_WITH_TIMEOUT(panel->count(), 2, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(!view->displayedImage().isNull(), 5000);
+        window.openFile(broken.fileName());
+        QTRY_VERIFY_WITH_TIMEOUT(statusMentions(window, QStringLiteral("Nepodařilo se načíst")), 5000);
+        QVERIFY(view->displayedImage().isNull());
+        window.close();
+    }
+
+    // Velký soubor se nezačne sázet hned — přepnutí na další ho zruší.
+    void documentView_largeFileIsCancelledByNextOne()
+    {
+        QTemporaryDir dir;
+        auto put = [&dir](const char *name, const QByteArray &data) {
+            QFile f(dir.filePath(name));
+            f.open(QIODevice::WriteOnly);
+            f.write(data);
+        };
+        put("big.html", "<style>" + QByteArray(100000, ' ') + "</style><p>velky</p>"
+                        "<script>x</script>" + QByteArray("<p>radek</p>").repeated(50000));
+        put("small.txt", "maly");
+
+        DocumentView view;
+        auto *browser = view.findChild<SafeTextBrowser *>();
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY(view.loadFile(dir.filePath("big.html")));
+        QVERIFY(timer.elapsed() < 100);
+        QVERIFY(view.loadFile(dir.filePath("small.txt")));
+        QTest::qWait(500);
+        QCOMPARE(browser->toPlainText(), QStringLiteral("maly"));
+
+        // Když uživatel zůstane, soubor se zobrazí — zkrácený a bez skriptů.
+        QVERIFY(view.loadFile(dir.filePath("big.html")));
+        QTRY_VERIFY_WITH_TIMEOUT(browser->toPlainText().startsWith("velky"), 10000);
+        QVERIFY(browser->toPlainText().contains(QStringLiteral("Zobrazen jen začátek")));
+        QVERIFY(browser->toPlainText().size() < 200 * 1024);
+    }
+
+    // Velké PDF se vykreslí až po prodlevě a nesmí přepsat obsah zobrazený mezitím.
+    void imageView_largePdfIsCancelledByNextContent()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("big.pdf");
+        {
+            QImage noise(900, 900, QImage::Format_RGB32);
+            for (int y = 0; y < noise.height(); ++y) {
+                auto *line = reinterpret_cast<QRgb *>(noise.scanLine(y));
+                for (int x = 0; x < noise.width(); ++x) {
+                    line[x] = QRandomGenerator::global()->generate() | 0xff000000;
+                }
+            }
+            QPdfWriter writer(path);
+            QPainter painter(&writer);
+            painter.drawImage(0, 0, noise);
+        }
+        QVERIFY(QFileInfo(path).size() > 1024 * 1024);
+
+        ImageView view;
+        QVERIFY(view.loadPdf(path));
+        QVERIFY(view.displayedImage().isNull());
+        QTRY_VERIFY_WITH_TIMEOUT(!view.displayedImage().isNull(), 5000);
+
+        QVERIFY(view.loadPdf(path));
+        QImage other(10, 10, QImage::Format_RGB32);
+        other.fill(Qt::red);
+        view.setImage(other);
+        QTest::qWait(500);
+        QCOMPARE(view.displayedImage().size(), other.size());
+    }
+
+    // Dokument z cizího zdroje nesmí sáhnout na síť ani mimo svou složku.
+    void documentView_blocksForeignResources()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QVERIFY(QDir(dir.path()).mkdir("doc"));
+        makeImages(dir.path(), 1);                    // mimo složku dokumentu
+        makeImages(dir.filePath("doc"), 1);           // vedle dokumentu
+
+        SafeTextBrowser browser;
+        browser.setBaseDirectory(dir.filePath("doc"));
+        auto width = [&browser](const QString &url) {
+            return browser.loadResource(QTextDocument::ImageResource, QUrl(url)).value<QImage>().width();
+        };
+        QVERIFY(width("img_1.jpg") > 1);
+        QCOMPARE(width("../img_1.jpg"), 1);
+        QCOMPARE(width("https://example.com/a.png"), 1);
+        QCOMPARE(width("//server/share/a.png"), 1);
+        QCOMPARE(width("file://server/share/a.png"), 1);
+        QCOMPARE(width(QUrl::fromLocalFile(dir.filePath("img_1.jpg")).toString()), 1);
+    }
+
+    // Soubor jen v cloudu se nezačne číst; po stažení se zobrazí sám a když
+    // stažení selže, řekne to.
+    void cloudFile_isDownloadedThenShown()
+    {
+        writeConfigForDelete();
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile txt(dir.filePath("a.txt"));
+        QVERIFY(txt.open(QIODevice::WriteOnly));
+        txt.write("obsah z cloudu");
+        txt.close();
+
+        // Stav „v cloudu“ se čte i z vláken miniatur.
+        static std::atomic<bool> inCloud;
+        inCloud = true;
+        setCloudOnlyCheckForTesting([](const QString &p) { return inCloud && p.endsWith(".txt"); });
+        auto reset = qScopeGuard([] { setCloudOnlyCheckForTesting({}); });
+
+        MainWindow window;
+        window.show();
+        window.openFile(txt.fileName());
+        auto *view = window.findChild<DocumentView *>();
+        auto *browser = view->findChild<SafeTextBrowser *>();
+        QTRY_VERIFY_WITH_TIMEOUT(browser->toPlainText().contains("Stahuji"), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(browser->toPlainText().contains("nepodařilo stáhnout"), 5000);
+        QVERIFY(!browser->toPlainText().contains("obsah z cloudu"));
+
+        window.openFile(txt.fileName());
+        QTRY_VERIFY_WITH_TIMEOUT(browser->toPlainText().contains("Stahuji"), 5000);
+        inCloud = false;   // „stažení“ proběhlo
+        QTRY_COMPARE_WITH_TIMEOUT(browser->toPlainText(), QStringLiteral("obsah z cloudu"), 5000);
+        window.close();
+    }
+
+#ifdef Q_OS_MACOS
+    // HTML přes WebKit: nic ze sítě, velkou stránku přeruší další, posun po
+    // obrazovkách. Potřebuje skutečnou obrazovku:
+    //   QT_QPA_PLATFORM=cocoa build/tests/picture_viewer_gui_tests webPreview
+    void webPreview_blocksNetworkAndSwitchesAtOnce()
+    {
+        if (!WebPreviewView::isAvailable()) {
+            QSKIP("WebKit náhled potřebuje platformu cocoa");
+        }
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QSignalSpy connections(&server, &QTcpServer::newConnection);
+        const QByteArray url = "http://127.0.0.1:" + QByteArray::number(server.serverPort()) + "/x";
+
+        QTemporaryDir dir;
+        auto put = [&dir](const QString &name, const QByteArray &data) {
+            QFile f(dir.filePath(name));
+            f.open(QIODevice::WriteOnly);
+            f.write(data);
+        };
+        put("žluť.html", "<meta http-equiv=refresh content='0;url=" + url + "'>"
+                         "<link rel=preconnect href='" + url + "'><link rel=stylesheet href='" + url + "'>"
+                         "<style>@import url(" + url + ");</style><img src='" + url + "'>"
+                         "<iframe src='" + url + "'></iframe><script src='" + url + "'></script>"
+                         + QByteArray("<p>řádek</p>").repeated(200));
+        put("big.html", QByteArray("<meta charset=utf-8>")
+                            + QByteArray("<table><tr><td><b>x</b></td></tr></table>").repeated(400000));
+
+        DocumentView view;
+        view.resize(600, 400);
+        view.show();
+        QVERIFY(view.loadFile(dir.filePath("žluť.html")));
+        auto *web = view.findChild<WebPreviewView *>();
+        QVERIFY(web != nullptr);
+        QSignalSpy loaded(web, &WebPreviewView::loaded);
+        QSignalSpy failed(web, &WebPreviewView::failed);
+        QSignalSpy pastEnd(&view, &DocumentView::scrolledPastEnd);
+        QTRY_COMPARE_WITH_TIMEOUT(loaded.count(), 1, 10000);
+        QTest::qWait(1500);
+        QCOMPARE(connections.count(), 0);
+
+        // Na začátku stránky nahoru není kam; dolů se posune.
+        QVERIFY(view.pageUp());
+        QTRY_COMPARE_WITH_TIMEOUT(pastEnd.count(), 1, 5000);
+        QCOMPARE(pastEnd.takeFirst().at(0).toBool(), false);
+        QVERIFY(view.pageDown());
+        QTest::qWait(300);
+        QCOMPARE(pastEnd.count(), 0);
+        QVERIFY(view.pageUp());
+        QTest::qWait(300);
+        QCOMPARE(pastEnd.count(), 0);
+
+        loaded.clear();
+        QVERIFY(view.loadFile(dir.filePath("big.html")));
+        QTest::qWait(700);
+        QCOMPARE(loaded.count(), 0);
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY(view.loadFile(dir.filePath("žluť.html")));
+        QTRY_COMPARE_WITH_TIMEOUT(loaded.count(), 1, 10000);
+        QVERIFY2(timer.elapsed() < 2000, qPrintable(QString::number(timer.elapsed())));
+        QCOMPARE(failed.count(), 0);
+        QCOMPARE(connections.count(), 0);
+    }
+#endif
+
+    // Statický GIF je obyčejný obrázek, animovaný se přehrává.
+    void imageView_tellsStaticGifFromAnimated()
+    {
+        QTemporaryDir dir;
+        const QByteArray header("GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff", 19);
+        const QByteArray frame("\x21\xf9\x04\x00\x0a\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00"
+                               "\x02\x02\x44\x01\x00", 23);
+        auto write = [&](const char *name, const QByteArray &data) {
+            QFile file(dir.filePath(name));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(data);
+        };
+        write("one.gif", header + frame + ";");
+        write("two.gif", header + frame + frame + ";");
+        ImageView view;
+        QVERIFY(!view.loadAnimation(dir.filePath("one.gif")));
+        QVERIFY(view.loadAnimation(dir.filePath("two.gif")));
+    }
+
+    // Ukládá se z obrázku v původní hloubce, ne z 8bitové pixmapy.
+    void imageView_keeps16bitDepthThroughRotation()
+    {
+        QImage source(8, 4, QImage::Format_RGBA64);
+        source.fill(QColor::fromRgba64(1234, 2345, 3456));
+        ImageView view;
+        QVERIFY(view.setImage(source));
+        view.rotateRight();
+        const QImage shown = view.displayedImage();
+        QCOMPARE(shown.size(), QSize(4, 8));
+        QCOMPARE(shown.depth(), 64);
+        QCOMPARE(shown.pixelColor(0, 0).rgba64().red(), quint16(1234));
+    }
+
+    // Velký soubor se čte na pozadí; mezitím opuštěný se už nezobrazí.
+    void documentView_loadsLargeFileInBackgroundAndDropsAbandonedOne()
+    {
+        QTemporaryDir dir;
+        QFile file(dir.filePath("big.txt"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QByteArray("radek\n").repeated(20000));
+        file.close();
+        DocumentView view;
+        auto *text = view.findChild<QTextBrowser *>();
+        QVERIFY(view.loadFile(file.fileName()));
+        QTRY_VERIFY_WITH_TIMEOUT(text->toPlainText().startsWith("radek"), 5000);
+        QVERIFY(view.loadFile(file.fileName()));
+        view.showMessage(QStringLiteral("jine"));
+        QTest::qWait(700);
+        QCOMPARE(text->toPlainText(), QStringLiteral("jine"));
+    }
+
+    // Akce se spustí až tlačítkem; další hlášení tlačítko schová.
+    void documentView_promptWaitsForTheButton()
+    {
+        DocumentView view;
+        view.resize(400, 300);
+        view.show();
+        QSignalSpy accepted(&view, &DocumentView::promptAccepted);
+        view.showPrompt(QStringLiteral("<p>x</p>"), QStringLiteral("Zobrazit náhled"));
+        auto *button = view.findChild<QPushButton *>();
+        QVERIFY(button != nullptr && button->isVisible());
+        QCOMPARE(accepted.count(), 0);
+        QTest::mouseClick(button, Qt::LeftButton);
+        QCOMPARE(accepted.count(), 1);
+        view.showMessage(QStringLiteral("<p>y</p>"));
+        QVERIFY(!button->isVisible());
+    }
+
+#ifndef Q_OS_WIN
+    // Řetězec převodu s náhradním skriptem místo PowerShellu — ověřuje frontu,
+    // cache a chybu, ne samotný Office.
+    void officeConverter_cachesResultAndReportsFailure()
+    {
+        QTemporaryDir bin, files;
+        QFile script(bin.filePath("fake-office"));
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write("#!/bin/sh\n"
+                     "case \"$2\" in *.docx) echo pdf > \"$3\";; *) exit 1;; esac\n");
+        script.close();
+        script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        OfficeConverter::setProgramForTesting(script.fileName());
+        auto reset = qScopeGuard([] { OfficeConverter::setProgramForTesting({}); });
+
+        for (const char *name : {"ok.docx", "bad.xlsx"}) {
+            QFile f(files.filePath(name));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("x");
+        }
+        OfficeConverter converter;
+        QSignalSpy converted(&converter, &OfficeConverter::converted);
+        QSignalSpy failed(&converter, &OfficeConverter::failed);
+
+        converter.request(files.filePath("ok.docx"));
+        QTRY_COMPARE_WITH_TIMEOUT(converted.count(), 1, 10000);
+        QVERIFY(QFile::exists(converter.cachedPdf(files.filePath("ok.docx"))));
+
+        converter.request(files.filePath("bad.xlsx"));
+        QTRY_COMPARE_WITH_TIMEOUT(failed.count(), 1, 10000);
+        QVERIFY(converter.cachedPdf(files.filePath("bad.xlsx")).isEmpty());
+    }
+#endif
 
     // ── Časový limit obnovy poslední složky ──────────────────────────────────
     void restoreLastFolder_opensFolderWhenStorageIsFast()

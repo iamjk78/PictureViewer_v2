@@ -114,6 +114,10 @@ bool ImageCatalog::isSupportedSuffix(const QString &rawSuffix,
         return true;
     }
 
+    if (m_documentExtensions.contains(suffix.toLower())) {
+        return true;
+    }
+
     if (includeVideos && isVideoFile(suffix)) {
         return true;
     }

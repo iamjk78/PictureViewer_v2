@@ -1,3 +1,4 @@
+#include <QElapsedTimer>
 #include <QtTest>
 
 #ifdef Q_OS_MACOS
@@ -15,9 +16,12 @@
 #include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
+#include <QtEndian>
 
 #include "ExifTestData.hpp"
 #include "app/CategoryManager.hpp"
+#include "app/DocumentView.hpp"
+#include "app/OfficeConverter.hpp"
 #include "app/ImageLoader.hpp"
 #include "app/ProfileManager.hpp"
 #include "app/ScreenCapture.hpp"
@@ -25,6 +29,8 @@
 #include "app/SlideshowController.hpp"
 #include "app/ThumbnailCacheManager.hpp"
 #include "app/UpdateChecker.hpp"
+#include "app/FileRetry.hpp"
+#include "core/SafeImage.hpp"
 #include "core/BulkDirectoryLister.hpp"
 #include "core/CompanionFinder.hpp"
 #include "core/ContentState.hpp"
@@ -38,6 +44,8 @@
 #include "core/FolderNavigator.hpp"
 #include "core/ImageCatalog.hpp"
 #include "core/ImageFormats.hpp"
+#include "core/TextDocument.hpp"
+#include "core/MailMessage.hpp"
 
 using namespace pictureviewer;
 using namespace exiftest;
@@ -45,6 +53,98 @@ using namespace exiftest;
 namespace {
 
 // Vytvoří prázdný soubor dané velikosti (v bajtech) na dané cestě.
+// Minimální OLE Compound File se zprávou: sektory 512 B, všechny proudy v
+// mini proudu, položky složky spojené jen přes "pravého sourozence".
+QByteArray makeMsg()
+{
+    struct Item { QString name; int type; int parent; QByteArray data; };
+    auto utf16 = [](const QString &s) {
+        return QByteArray(reinterpret_cast<const char *>(s.utf16()), s.size() * 2);
+    };
+    auto le32 = [](QByteArray &b, qsizetype at, quint32 v) { qToLittleEndian(v, b.data() + at); };
+
+    QByteArray properties(32 + 16, '\0');
+    le32(properties, 32, 0x00390040);
+    qToLittleEndian<quint64>((1700000000ULL + 11644473600ULL) * 10000000ULL, properties.data() + 40);
+
+    const QList<Item> items = {
+        {"Root Entry", 5, -1, {}},
+        {"__properties_version1.0", 2, 0, properties},
+        {"__substg1.0_0037001F", 2, 0, utf16(QStringLiteral("Žádost o dovolenou"))},
+        {"__substg1.0_0C1A001F", 2, 0, utf16("Jan Novak")},
+        {"__substg1.0_5D01001F", 2, 0, utf16("jan@example.com")},
+        {"__substg1.0_1000001F", 2, 0, utf16(QString(200, u'x') + " konec")},
+        {"__attach_version1.0_#00000000", 1, 0, {}},
+        {"__substg1.0_3707001F", 2, 6, utf16("smlouva.pdf")},
+        {"__substg1.0_37010102", 2, 6, QByteArray(100, 'p')},
+    };
+
+    QByteArray miniStream;
+    QList<quint32> miniFat;
+    QByteArray directory(((items.size() + 3) / 4) * 512, '\0');
+    for (int i = 0; i < items.size(); ++i) {
+        const Item &item = items.at(i);
+        const qsizetype at = i * 128;
+        const QByteArray name = utf16(item.name);
+        directory.replace(at, name.size(), name);
+        qToLittleEndian<quint16>(name.size() + 2, directory.data() + at + 64);
+        directory[at + 66] = char(item.type);
+        quint32 sibling = 0xFFFFFFFF;
+        quint32 child = 0xFFFFFFFF;
+        for (int j = items.size() - 1; j >= 0; --j) {
+            if (j > i && items.at(j).parent == item.parent) { sibling = j; }
+            if (items.at(j).parent == i) { child = j; }
+        }
+        le32(directory, at + 68, 0xFFFFFFFF);
+        le32(directory, at + 72, sibling);
+        le32(directory, at + 76, child);
+        le32(directory, at + 116, item.data.isEmpty() ? 0xFFFFFFFE : miniFat.size());
+        le32(directory, at + 120, item.data.size());
+        const int sectors = (item.data.size() + 63) / 64;
+        for (int s = 0; s < sectors; ++s) {
+            miniFat.append(s + 1 < sectors ? miniFat.size() + 1 : 0xFFFFFFFE);
+        }
+        miniStream += item.data + QByteArray(sectors * 64 - item.data.size(), '\0');
+    }
+
+    // Rozložení: 0 FAT, 1 miniFAT, pak adresář a mini proud.
+    const int directorySectors = directory.size() / 512;
+    const int miniSectors = (miniStream.size() + 511) / 512;
+    miniStream += QByteArray(miniSectors * 512 - miniStream.size(), '\0');
+    QByteArray fat(512, '\xFF');
+    le32(fat, 0, 0xFFFFFFFD);
+    le32(fat, 4, 0xFFFFFFFE);
+    auto link = [&](int first, int count) {
+        for (int s = first; s < first + count; ++s) {
+            le32(fat, s * 4, s + 1 < first + count ? s + 1 : 0xFFFFFFFE);
+        }
+    };
+    link(2, directorySectors);
+    link(2 + directorySectors, miniSectors);
+    le32(directory, 116, 2 + directorySectors);   // kořen = mini proud
+    le32(directory, 120, miniStream.size());
+
+    QByteArray miniTable(512, '\xFF');
+    for (int i = 0; i < miniFat.size(); ++i) {
+        le32(miniTable, i * 4, miniFat.at(i));
+    }
+
+    QByteArray header(512, '\0');
+    header.replace(0, 8, QByteArray("\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1", 8));
+    qToLittleEndian<quint16>(9, header.data() + 30);
+    qToLittleEndian<quint16>(6, header.data() + 32);
+    le32(header, 44, 1);
+    le32(header, 48, 2);
+    le32(header, 56, 4096);
+    le32(header, 60, 1);
+    le32(header, 64, 1);
+    le32(header, 68, 0xFFFFFFFE);
+    for (int i = 0; i < 109; ++i) {
+        le32(header, 76 + i * 4, i == 0 ? 0 : 0xFFFFFFFF);
+    }
+    return header + fat + miniTable + directory + miniStream;
+}
+
 bool writeFileOfSize(const QString &path, qint64 bytes)
 {
     QFile file(path);
@@ -98,6 +198,148 @@ private slots:
     {
         QVERIFY(!isSupportedImageExtension(".xyz"));
         QVERIFY(!isSupportedImageExtension(".txt"));
+    }
+
+    // ── Dokumenty ────────────────────────────────────────────────────────────
+    void documents_listedOnlyWhenEnabledAndNeverPaired()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        for (const char *name : {"a.docx", "a.jpg", "a.txt", "b.xlsx", "c.HTML"}) {
+            QVERIFY(writeFileOfSize(dir.filePath(QString::fromLatin1(name)), 1));
+        }
+        QCOMPARE(ImageCatalog().loadFolder(dir.path()).size(), 1);
+        QCOMPARE(ImageCatalog({".docx", ".txt", ".xlsx", ".html"}).loadFolder(dir.path()).size(), 5);
+        QCOMPARE(ImageCatalog({".docx"}).loadFolder(dir.path()).size(), 2);
+
+        // Každá podporovaná přípona patří právě do jednoho přepínatelného typu.
+        QStringList listed;
+        for (const DocumentType &type : documentTypes()) {
+            listed += type.extensions;
+        }
+        QStringList supported = supportedTextExtensions() + supportedOfficeExtensions();
+        listed.sort();
+        supported.sort();
+        QCOMPARE(listed, supported);
+
+        // Smazání/přesun dokumentu nesmí vzít stejnojmennou fotku a naopak.
+        const CompanionIndex index = CompanionIndex::build(listAllFiles(dir.path()));
+        for (const char *name : {"a.docx", "a.jpg", "a.txt"}) {
+            const QString path = dir.filePath(QString::fromLatin1(name));
+            QVERIFY(CompanionFinder::findCompanions(path).isEmpty());
+            QVERIFY(index.companionsOf(path).isEmpty());
+        }
+    }
+
+    void textDocument_decodesUtf8AndCp1250()
+    {
+        const QString czech = QStringLiteral("Příliš žluťoučký kůň");
+        QCOMPARE(textdoc::decodeText(czech.toUtf8()), czech);
+        QVERIFY(textdoc::declaresCharset("<head><META charset=\"windows-1250\">"));
+
+        // Hluboko vnořené tabulky se rozloží, mělké zůstanou; </table> v atributu
+        // ani v komentáři počítadlo neoklame.
+        const QString nested = QStringLiteral("<table><tr><td title='</table>'><!--</table>-->").repeated(20)
+                               + QStringLiteral("x") + QStringLiteral("</td></tr></table>").repeated(20);
+        const QString limited = textdoc::limitTableNesting(nested, 8);
+        QCOMPARE(limited.count(QStringLiteral("<table>")), 8);
+        QVERIFY(limited.contains(u'x'));
+        const QString flat = QStringLiteral("<table><tr><td>a</td></tr></table>");
+        QCOMPARE(textdoc::limitTableNesting(flat, 8), flat);
+        QVERIFY(textdoc::declaresCharset(
+            "<meta http-equiv=Content-Type content='text/html; charset=utf-8'>"));
+        QVERIFY(textdoc::declaresCharset("\xEF\xBB\xBF<p>x</p>"));
+        QVERIFY(!textdoc::declaresCharset("<meta name=viewport><p>charset=utf-8</p>"));
+        QCOMPARE(textdoc::decodeText(QByteArray("\x9Elu\x9Dou\xE8k\xFD")),
+                 QStringLiteral("žluťoučký"));
+    }
+
+    void textDocument_indentsJsonWithoutChangingContent()
+    {
+        const QString json = QStringLiteral("{\"b\":1.50,\"a\":[\"x, {y}\\\"\",{}],\"c\":[]}");
+        QCOMPARE(textdoc::indentJson(json, 1000),
+                 QStringLiteral("{\n  \"b\": 1.50,\n  \"a\": [\n    \"x, {y}\\\"\",\n    {}\n  ],\n  \"c\": []\n}"));
+        QVERIFY(textdoc::indentJson(QString(100000, u'['), 5000).size() < 6000);
+    }
+
+    void textDocument_stripsScriptsAndStyles()
+    {
+        QCOMPARE(textdoc::stripScriptsAndStyles(
+                     "<head><STYLE type=x>a<b{}</style></head><p>x</p><script>1<2</SCRIPT>y"),
+                 QStringLiteral("<head></head><p>x</p>y"));
+        QCOMPARE(textdoc::stripScriptsAndStyles("a<style>nedokončený"), QStringLiteral("a"));
+    }
+
+    // ── E-maily ──────────────────────────────────────────────────────────────
+    void mail_parsesMimeMessage()
+    {
+        const QByteArray eml =
+            "From: =?utf-8?B?SmFuIE5vdsOhaw==?= <jan@example.com>\r\n"
+            "To: petr@example.com\r\n"
+            "Subject: =?iso-8859-2?Q?P=F8=EDli=B9?=\r\n =?iso-8859-2?Q?_=BElu=BB?=\r\n"
+            "MIME-Version: 1.0\r\n"
+            "Content-Type: multipart/mixed; boundary=\"AA\"\r\n\r\n"
+            "--AA\r\nContent-Type: multipart/alternative; boundary=BB\r\n\r\n"
+            "--BB\r\nContent-Type: text/plain; charset=utf-8\r\n"
+            "Content-Transfer-Encoding: quoted-printable\r\n\r\nAhoj k=C5=AF=\r\nni\r\n"
+            "--BB\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Ahoj</p>\r\n--BB--\r\n"
+            "--AA\r\nContent-Type: application/pdf\r\n"
+            "Content-Disposition: attachment; filename*=utf-8''%C5%A1.pdf\r\n"
+            "Content-Transfer-Encoding: base64\r\n\r\naGVsbG8=\r\n--AA--\r\n";
+        const auto message = mail::parseEml(eml);
+        QVERIFY(message.has_value());
+        QCOMPARE(message->from, QStringLiteral("Jan Novák <jan@example.com>"));
+        QCOMPARE(message->subject, QStringLiteral("Příliš žluť"));
+        QCOMPARE(message->plainBody, QStringLiteral("Ahoj kůni"));
+        QCOMPARE(message->htmlBody, QStringLiteral("<p>Ahoj</p>"));
+        QCOMPARE(message->attachments.size(), 1);
+        QCOMPARE(message->attachments.first().name, QStringLiteral("š.pdf"));
+        QCOMPARE(message->attachments.first().size, 5);
+        QVERIFY(!mail::parseEml("jen nějaký text").has_value());
+    }
+
+    void mail_parsesOutlookMessage()
+    {
+        const auto message = mail::parseMsg(makeMsg());
+        QVERIFY(message.has_value());
+        QCOMPARE(message->subject, QStringLiteral("Žádost o dovolenou"));
+        QCOMPARE(message->from, QStringLiteral("Jan Novak <jan@example.com>"));
+        QVERIFY(message->plainBody.endsWith(QStringLiteral("konec")));
+        QVERIFY(message->date.contains(QStringLiteral("2023")));
+        QCOMPARE(message->attachments.size(), 1);
+        QCOMPARE(message->attachments.first().name, QStringLiteral("smlouva.pdf"));
+        QCOMPARE(message->attachments.first().size, 100);
+    }
+
+    // Poškozený nebo podvržený soubor nesmí shodit aplikaci ani ji zacyklit.
+    void mail_survivesDamagedInput()
+    {
+        const QByteArray good = makeMsg();
+        for (qsizetype length = 0; length < good.size(); length += 97) {
+            mail::parseMsg(good.left(length));
+        }
+        for (qsizetype at = 8; at + 4 <= good.size(); at += 4) {
+            for (const char *value : {"\x00\x00\x00\x00", "\xFF\xFF\xFF\x7F"}) {
+                QByteArray broken = good;
+                broken.replace(at, 4, QByteArray(value, 4));
+                mail::parseMsg(broken);
+            }
+        }
+        mail::parseEml("Subject: x\nContent-Type: multipart/mixed; boundary=A\n\n--A");
+        mail::parseEml("Subject: x\n" + QByteArray("Content-Type: multipart/mixed; boundary=A\n\n--A\n")
+                                            .repeated(500));
+    }
+
+    void textDocument_parsesCsv()
+    {
+        const QString text = QStringLiteral("a;\"b;\"\"x\"\"\";c\r\n1;\"dva\nřádky\";3\n");
+        const QChar delimiter = textdoc::detectCsvDelimiter(text);
+        QCOMPARE(delimiter, QChar(u';'));
+        const QList<QStringList> rows = textdoc::parseCsv(text, delimiter, 10);
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(rows.at(0), (QStringList{"a", "b;\"x\"", "c"}));
+        QCOMPARE(rows.at(1).at(1), QStringLiteral("dva\nřádky"));
+        QCOMPARE(textdoc::parseCsv(text, delimiter, 1).size(), 1);
     }
 
     void imageFormats_pdfDetection()
@@ -1230,6 +1472,116 @@ private slots:
         QVERIFY(mgr.nameIsValid(QString(50, QLatin1Char('a'))));
     }
 
+    // Názvy lišící se velikostí písmen sdílejí na disku adresář.
+#ifdef Q_OS_MACOS
+    // Přepsání nesmí zahodit štítky Finderu.
+    void saveImageAtomically_keepsExtendedAttributes()
+    {
+        QTemporaryDir dir;
+        const QByteArray path = QFile::encodeName(dir.filePath("a.png"));
+        QImage image(4, 4, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(dir.filePath("a.png")));
+        QCOMPARE(setxattr(path.constData(), "user.test", "x", 1, 0, 0), 0);
+        QVERIFY(pictureviewer::saveImageAtomically(image, dir.filePath("a.png"), "png"));
+        QCOMPARE(getxattr(path.constData(), "user.test", nullptr, 0, 0, 0), ssize_t(1));
+    }
+#endif
+
+    void companions_skipTypeScriptSources()
+    {
+        QTemporaryDir dir;
+        auto write = [&](const char *name, const QByteArray &data) {
+            QFile file(dir.filePath(name));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(data);
+        };
+        write("logo.png", "x");
+        write("logo.ts", "export const a = 1;");
+        write("clip.png", "x");
+        write("clip.ts", "G" + QByteArray(187, '\0') + "G");
+        QVERIFY(CompanionFinder::findCompanions(dir.filePath("logo.png")).isEmpty());
+        QCOMPARE(CompanionFinder::findCompanions(dir.filePath("clip.png")).size(), 1);
+    }
+
+    void replaceByCopy_keepsTargetWhenCopyFails()
+    {
+        QTemporaryDir dir;
+        QFile target(dir.filePath("target"));
+        QVERIFY(target.open(QIODevice::WriteOnly));
+        target.write("old");
+        target.close();
+        QVERIFY(!pictureviewer::replaceByCopy(dir.filePath("missing"), target.fileName()));
+        QVERIFY(target.open(QIODevice::ReadOnly));
+        QCOMPARE(target.readAll(), QByteArray("old"));
+        target.close();
+        QVERIFY(QFile::copy(target.fileName(), dir.filePath("source")));
+        QVERIFY(pictureviewer::replaceByCopy(dir.filePath("source"), target.fileName()));
+        QCOMPARE(QDir(dir.path()).entryList(QDir::Files).size(), 2);
+    }
+
+    void safeImage_rejectsUseBomb()
+    {
+        QByteArray svg = "<svg><g id=\"l0\"><rect/></g>";
+        for (int i = 1; i <= 30; ++i) {
+            const QByteArray previous = "<use href=\"#l" + QByteArray::number(i - 1) + "\"/>";
+            svg += "<g id=\"l" + QByteArray::number(i) + "\">" + previous + previous + "</g>";
+        }
+        QVERIFY(pictureviewer::withoutExternalReferences(svg + "</svg>").isEmpty());
+        QVERIFY(!pictureviewer::withoutExternalReferences(
+                     "<svg><rect id=\"r\"/><use href=\"#r\"/></svg>").isEmpty());
+    }
+
+    // Dřív kvadratické (minuty) nebo nekonečné.
+    void hostileInput_finishesQuickly()
+    {
+        QElapsedTimer timer;
+        timer.start();
+        textdoc::limitTableNesting(QStringLiteral("<a").repeated(100000), 8);
+        const QString deep = textdoc::limitTableNesting(QStringLiteral("<ul>").repeated(1000), 8);
+        QCOMPARE(deep.count(QStringLiteral("<ul>")), 40);
+
+        // MSG s řetězem sektorů, který ukazuje sám na sebe za konec souboru.
+        QByteArray msg = makeMsg();
+        const quint32 fatSector = qFromLittleEndian<quint32>(msg.constData() + 76);
+        const qsizetype fat = (qsizetype(fatSector) + 1) * 512;
+        qToLittleEndian<quint32>(100, msg.data() + fat + 100 * 4);
+        qToLittleEndian<quint32>(100, msg.data() + 48);   // adresář začíná v něm
+        mail::parseMsg(msg);
+        QVERIFY2(timer.elapsed() < 5000, qPrintable(QString::number(timer.elapsed())));
+    }
+
+    void safeImage_dropsExternalSvgReferences()
+    {
+        const QByteArray png = QByteArray("\x89PNG....").toBase64();
+        const QByteArray svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" "
+                               "xmlns:xlink=\"http://www.w3.org/1999/xlink\">"
+                               "<image xlink:href=\"/etc/secret.png\"/><image href=\"../up.png\"/>"
+                               "<image href=\"data:image/png;base64," + QByteArray("<svg/>").toBase64() + "\"/>"
+                               "<image id=\"ok\" href=\"data:image/png;base64," + png + "\"/>"
+                               "<use xlink:href=\"#ok\"/><text>text</text></svg>";
+        const QByteArray cleaned = pictureviewer::withoutExternalReferences(svg);
+        QVERIFY(!cleaned.contains("secret"));
+        QVERIFY(!cleaned.contains("up.png"));
+        QVERIFY(!cleaned.contains(QByteArray("<svg/>").toBase64()));
+        QVERIFY(cleaned.contains(png));
+        QVERIFY(cleaned.contains("xlink:href=\"#ok\""));
+        QVERIFY(cleaned.contains("<text>text</text>"));
+        QVERIFY(pictureviewer::withoutExternalReferences("<svg><").isEmpty());
+    }
+
+    void profileManager_rejectsNamesSharingDirectory()
+    {
+        QTemporaryDir dir;
+        ProfileManager mgr(dir.path());
+        QVERIFY(mgr.createProfile(QStringLiteral("Prace"), false));
+        QVERIFY(!mgr.createProfile(QStringLiteral("PRACE"), false));
+        QVERIFY(!mgr.duplicateProfile(QStringLiteral("Prace"), QStringLiteral("prace")));
+        QVERIFY(mgr.createProfile(QStringLiteral("Jiny"), false));
+        QVERIFY(!mgr.renameProfile(QStringLiteral("Jiny"), QStringLiteral("prAce")));
+        QVERIFY(mgr.renameProfile(QStringLiteral("Prace"), QStringLiteral("prace")));
+    }
+
     void profileManager_acceptsNormalNames()
     {
         QTemporaryDir dir;
@@ -1561,6 +1913,7 @@ private slots:
         const ContentKind kinds[] = {
             ContentKind::None, ContentKind::Image, ContentKind::AnimatedGif,
             ContentKind::Pdf,  ContentKind::Video, ContentKind::Capture,
+            ContentKind::Document,
         };
         for (ContentKind kind : kinds) {
             ContentStatus st;

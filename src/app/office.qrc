@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/">
+        <file>office/convert.ps1</file>
+    </qresource>
+</RCC>

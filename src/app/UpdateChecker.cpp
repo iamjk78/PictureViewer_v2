@@ -195,7 +195,11 @@ void UpdateChecker::onCheckFinished(QNetworkReply *reply, bool silent)
         }
     }
 
-    const QUrl releasePage(release.value(QLatin1String("html_url")).toString());
+    // Otevírá se v prohlížeči, takže jen stránka na GitHubu.
+    QUrl releasePage(release.value(QLatin1String("html_url")).toString());
+    if (releasePage.scheme() != QLatin1String("https") || releasePage.host() != QLatin1String("github.com")) {
+        releasePage = QUrl(QStringLiteral("https://github.com/iamjk78/PictureViewer_v2/releases"));
+    }
     const QString notes = release.value(QLatin1String("body")).toString();
 
     emit updateAvailable(tag, notes, releasePage, installerUrl, checksumsUrl,

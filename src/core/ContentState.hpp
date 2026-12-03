@@ -12,6 +12,7 @@ enum class ContentKind {
     AnimatedGif,   // animovaný GIF ze složky (QMovie přemalovává snímky)
     Pdf,           // dokument PDF
     Video,         // video v přehrávači
+    Document,      // textový dokument / hlášení převodu v DocumentView
     Capture,       // snímek obrazovky / stránky PDF — nemá soubor na disku
 };
 

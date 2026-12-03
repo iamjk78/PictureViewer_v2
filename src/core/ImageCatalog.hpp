@@ -20,6 +20,12 @@ enum class SortKey {
 class ImageCatalog
 {
 public:
+    // documentExtensions: zapnuté přípony dokumentů (".docx"…), viz documentTypes().
+    explicit ImageCatalog(QStringList documentExtensions = {})
+        : m_documentExtensions(std::move(documentExtensions))
+    {
+    }
+
     // loadFolder: řídí co se načítá pomocí bool přepínačů.
     // sortKey + ascending určují pořadí výsledného seznamu.
     // Filtrování podle štítků se dělá až nad výsledkem v app vrstvě
@@ -62,6 +68,9 @@ public:
                      bool includePdf = true,
                      bool includeImages = true,
                      bool includeVideos = false) const;
+
+private:
+    QStringList m_documentExtensions;
 };
 
 } // namespace pictureviewer

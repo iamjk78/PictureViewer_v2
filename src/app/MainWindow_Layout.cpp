@@ -1,6 +1,7 @@
 // MainWindow_Layout.cpp — layout switching, dock, fullscreen, overlay toolbar
 // QPushButton must be included BEFORE MainWindow.hpp to resolve the
 // elaborated-type-specifier "class QPushButton*" in the MainWindow class body.
+#include "app/DocumentView.hpp"
 #include <QPushButton>
 #include "app/MainWindow.hpp"
 
@@ -29,6 +30,7 @@ void MainWindow::setupDock()
     m_thumbnailDock = dock;
     m_togglePanelAction = dock->toggleViewAction();
     m_togglePanelAction->setText(tr("Panel náhledů"));
+    m_togglePanelAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+T")));
 
     m_metadataPanel = new MetadataPanel(this);
     m_metadataDock = new QDockWidget(tr("Informace"), this);
@@ -40,6 +42,11 @@ void MainWindow::setupDock()
 
 void MainWindow::applyUiLayout(UiLayout layout)
 {
+    // Jiný vzhled mění obsah středu — video by hrálo dál skryté. (Návrat z celé
+    // obrazovky volá se stejným vzhledem a video si obnoví sám.)
+    if (layout != m_uiLayout) {
+        stopVideoIfPlaying();
+    }
     if (m_galleryGridActive) {
         leaveGalleryGrid();
     }
@@ -111,7 +118,10 @@ void MainWindow::leaveGalleryGrid()
     }
     m_thumbnailDock->setWidget(m_thumbnailPanel);
     m_centralStack->removeWidget(m_thumbnailPanel);
-    m_centralStack->setCurrentWidget(m_imageView);
+    // Zobrazený dokument zůstává i v jiném vzhledu.
+    m_centralStack->setCurrentWidget(m_contentKind == contentstate::ContentKind::Document
+                                         ? static_cast<QWidget *>(m_documentView)
+                                         : static_cast<QWidget *>(m_imageView));
     m_galleryGridActive = false;
 }
 

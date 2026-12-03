@@ -1,5 +1,6 @@
 #include "core/ImageMetadataReader.hpp"
 
+#include "core/SafeImage.hpp"
 #include <QFileInfo>
 #include <QImageReader>
 #include <QSize>
@@ -15,7 +16,9 @@ ImageInfo ImageMetadataReader::read(const QString &path) const
         throw std::runtime_error(QString("Soubor neexistuje: %1").arg(path).toStdString());
     }
 
-    QImageReader reader(path);
+    QBuffer buffer;
+    QImageReader reader;
+    setImageSource(reader, buffer, path);
     reader.setAutoTransform(true);   // EXIF orientace — fotka na výšku má mít rozměry na výšku
     QSize size = reader.size();
     if (size.isValid() && (reader.transformation() & QImageIOHandler::TransformationRotate90)) {

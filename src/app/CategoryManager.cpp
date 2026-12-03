@@ -363,8 +363,13 @@ void CategoryManager::renameImagePath(const QString &oldPath, const QString &new
     // přiřazení na staré i nové cestě.
     const bool transactionStarted = db.transaction();
 
-    // OR IGNORE: pokud cílová cesta už některé přiřazení má (kolize PK),
-    // řádek se přeskočí a zbytek se dočistí druhým dotazem.
+    // Na cílové cestě žádný jiný soubor není — štítky, které tam zbyly po
+    // dřívějším, nesmí přebít štítky přesouvaného.
+    QSqlQuery stale(db);
+    stale.prepare("DELETE FROM image_categories WHERE image_path = ?");
+    stale.addBindValue(newPath);
+    stale.exec();
+
     QSqlQuery query(db);
     query.prepare(
         "UPDATE OR IGNORE image_categories SET image_path = ? WHERE image_path = ?");
@@ -384,6 +389,22 @@ void CategoryManager::renameImagePath(const QString &oldPath, const QString &new
     cleanup.exec();
     if (transactionStarted) {
         db.commit();
+    }
+}
+
+void CategoryManager::unassignFolder(const QString &folderPath)
+{
+    QSqlDatabase db = QSqlDatabase::database(m_connectionName);
+    if (!db.isOpen() || folderPath.isEmpty()) {
+        return;
+    }
+    const QString prefix = folderPath + QLatin1Char('/');
+    QSqlQuery query(db);
+    query.prepare("DELETE FROM image_categories WHERE substr(image_path, 1, length(?)) = ?");
+    query.addBindValue(prefix);
+    query.addBindValue(prefix);
+    if (!query.exec()) {
+        qWarning() << "Chyba odebrání štítků složky:" << query.lastError().text();
     }
 }
 

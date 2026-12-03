@@ -4,6 +4,7 @@
 // elaborated-type-specifier "class QPushButton*" in the MainWindow class body.
 #include "app/ToolbarUtil.hpp"
 #include "core/DiagLog.hpp"
+#include "app/ImageLoader.hpp"
 #include <QPushButton>
 #include "app/MainWindow.hpp"
 
@@ -311,7 +312,17 @@ QStringList MainWindow::resolveGroupTargetPaths(const QStringList &filesInAction
 
         // Nový základ názvu se použije na celou skupinu; každý soubor si
         // ponechá vlastní příponu, aby se dvojice dál párovala.
-        const QString newBase = QFileInfo(conflictDialog.newFileName()).completeBaseName();
+        QString newBase = conflictDialog.newFileName().trimmed();
+        // Jen původní příponu odříznout — „foto.v2“ musí zůstat celé.
+        const QString extension = QLatin1Char('.') + QFileInfo(activeFile).suffix();
+        if (newBase.endsWith(extension, Qt::CaseInsensitive)) {
+            newBase.chop(extension.size());
+        }
+        if (!filenaming::isValidBaseName(newBase)) {
+            QMessageBox::warning(this, tr("Chyba"),
+                tr("Název obsahuje nepovolené znaky (například / \\ : nebo samotné tečky)."));
+            continue;
+        }
         const QStringList candidateTargets =
             filenaming::groupTargetPaths(filesInAction, targetFolder, newBase);
         if (filenaming::firstExistingTarget(candidateTargets).isEmpty()) {
@@ -326,7 +337,9 @@ QStringList MainWindow::resolveGroupTargetPaths(const QStringList &filesInAction
 
 bool MainWindow::performSingleMove(const QString &filePath, const QString &targetPath, MoveGroup &group)
 {
-    if (tryWithRetry([&] { return QFile::rename(filePath, targetPath); })) {
+    if (moveFile(filePath, targetPath)) {
+        m_imageLoader->invalidate(filePath);
+        m_imageLoader->invalidate(targetPath);
         if (m_categoryManager) {
             m_categoryManager->renameImagePath(filePath, targetPath);
         }
@@ -572,6 +585,7 @@ void MainWindow::undoLastGroup(QList<MoveGroup> &history, const QString &notFoun
 
     QString anyOriginal;
     QStringList failed;
+    MoveGroup remaining;
     for (const FileMovePair &pair : group) {
         const QString &movedPath    = pair.first;
         const QString &originalPath = pair.second;
@@ -579,17 +593,23 @@ void MainWindow::undoLastGroup(QList<MoveGroup> &history, const QString &notFoun
             continue;   // v cíli chybí (odstraněn externě) — přeskočit
         }
         QDir().mkpath(QFileInfo(originalPath).absolutePath());
-        if (tryWithRetry([&] { return QFile::rename(movedPath, originalPath); })) {
+        if (!QFile::exists(originalPath) && moveFile(movedPath, originalPath)) {
             if (m_categoryManager) {
                 m_categoryManager->renameImagePath(movedPath, originalPath);
             }
+            m_imageLoader->invalidate(movedPath);
+            m_imageLoader->invalidate(originalPath);
             anyOriginal = originalPath;
         } else {
+            remaining.append(pair);
             failed.append(QFileInfo(movedPath).fileName());
         }
     }
 
     history.removeLast();
+    if (!remaining.isEmpty()) {
+        history.append(remaining);
+    }
     updateMoveUndoButtonState();
     updateRecycleButtonState();
 
@@ -607,6 +627,9 @@ void MainWindow::undoLastGroup(QList<MoveGroup> &history, const QString &notFoun
 
 void MainWindow::onUndoMove()
 {
+    if (m_batchRunning) {
+        return;   // probíhá hromadná operace (na macOS jde menu i přes dialog průběhu)
+    }
     undoLastGroup(m_moveHistory,
                   tr("Přesunuté soubory nenalezeny, byly zřejmě odstraněny externě."));
 }
