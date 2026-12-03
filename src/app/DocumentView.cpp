@@ -42,6 +42,7 @@ constexpr qint64 kMaxHtmlBytes = 5 * 1024 * 1024;   // než se vyhodí skripty a
 constexpr int kMaxImages = 20;
 constexpr int kMaxTableDepth = 8;
 constexpr int kMaxImageSide = 1600;
+constexpr qint64 kMaxImagePixels = 40 * 1000 * 1000;
 constexpr qint64 kImmediateBytes = 64 * 1024;       // menší soubory bez prodlevy
 constexpr int kDelayMs = 250;
 
@@ -139,6 +140,12 @@ QVariant SafeTextBrowser::loadResource(int type, const QUrl &name)
     QImageReader reader;
     setImageSource(reader, buffer, path);
     const QSize size = reader.size();
+    // Dekóduje se na UI vlákně — obří obrázky by zamrazily okno.
+    const qint64 pixels = static_cast<qint64>(size.width()) * size.height();
+    if (pixels > kMaxImagePixels || m_pixelsLoaded + qMax<qint64>(0, pixels) > 2 * kMaxImagePixels) {
+        return blocked;
+    }
+    m_pixelsLoaded += qMax<qint64>(0, pixels);
     if (size.width() > kMaxImageSide || size.height() > kMaxImageSide) {
         reader.setScaledSize(size.scaled(kMaxImageSide, kMaxImageSide, Qt::KeepAspectRatio));
     }
@@ -197,7 +204,7 @@ DocumentView::DocumentView(QWidget *parent)
             }
         });
         watcher->setFuture(QtConcurrent::run(
-            [path, cancel = m_readCancel] { return read(path, *cancel); }));
+            ioPool(), [path, cancel = m_readCancel] { return read(path, *cancel); }));
     });
 }
 
@@ -340,8 +347,13 @@ bool DocumentView::present(const QString &path, const Content &content)
             text.truncate(kMaxMarkdownChars);
             text += QLatin1String("\n\n") + notice;
         }
-        m_text->setMarkdown(
-            textdoc::limitTableNesting(textdoc::wrapLongLines(text), kMaxTableDepth));
+        const QString wrapped = textdoc::wrapLongLines(text);
+        if (textdoc::hasHugeMarkdownTable(wrapped)) {
+            m_text->setPlainText(tr("[Tabulka je příliš velká, zobrazen zdrojový text]") + u"\n\n"
+                                 + wrapped);
+        } else {
+            m_text->setMarkdown(textdoc::limitTableNesting(wrapped, kMaxTableDepth));
+        }
     } else if (isHtml) {
         m_text->setHtml(preparedHtml(text));
     } else {
@@ -400,7 +412,7 @@ void DocumentView::showWebPage(const QString &path)
                 m_web->setFile(path, watcher->result());
             }
         });
-        watcher->setFuture(QtConcurrent::run([path, size, toUtf8, cancel = m_readCancel] {
+        watcher->setFuture(QtConcurrent::run(ioPool(), [path, size, toUtf8, cancel = m_readCancel] {
             return toUtf8(readUnlessCancelled(path, size, *cancel));
         }));
     }

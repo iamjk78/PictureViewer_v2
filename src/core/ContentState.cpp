@@ -33,7 +33,7 @@ ActionStates deriveActionStates(const ContentStatus &status)
     // Ořez je povolený i pro PDF — výsledkem je samostatný obrázek (Capture),
     // který jde otočit a uložit přes Uložit jako. Viz
     // ImageView::applyCropFromViewport().
-    s.crop = (isStaticRaster && !status.contentLoading) || kind == ContentKind::Pdf;
+    s.crop = (isStaticRaster || kind == ContentKind::Pdf) && !status.contentLoading;
 
     // Uložit = přepsat originál. Snímek žádný originál nemá (index ukazuje na
     // cizí soubor), takže jen Uložit jako.

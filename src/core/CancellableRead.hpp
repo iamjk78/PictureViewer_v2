@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QFile>
 #include <QString>
+#include <QThreadPool>
 
 #include <atomic>
 #include <memory>
@@ -13,6 +14,19 @@ namespace pictureviewer {
 using CancelFlag = std::shared_ptr<std::atomic<bool>>;
 
 inline CancelFlag makeCancelFlag() { return std::make_shared<std::atomic<bool>>(false); }
+
+// Fond pro čtení souborů na pozadí. Čtení z mrtvého síťového disku nejde
+// přerušit a nesmí vyčerpat globální fond, na kterém běží výpis složky.
+// Záměrně se neruší: jeho destruktor by na zaseknuté čtení čekal.
+inline QThreadPool *ioPool()
+{
+    static QThreadPool *pool = [] {
+        auto *created = new QThreadPool;
+        created->setMaxThreadCount(6);
+        return created;
+    }();
+    return pool;
+}
 
 // Přečte nejvýš maxBytes ze začátku souboru po částech, aby šlo čtení ze sítě
 // po opuštění souboru ukončit. Prázdné = zrušeno nebo chyba.

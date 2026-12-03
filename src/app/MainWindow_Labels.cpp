@@ -101,11 +101,12 @@ void MainWindow::setupCategoriesToolbar()
 
 void MainWindow::onCategoryRemoveAll()
 {
-    if (m_currentIndex < 0 || m_currentIndex >= m_imagePaths.size() || isCapture()) {
+    const int target = targetIndex();
+    if (target < 0 || target >= m_imagePaths.size() || isCapture()) {
         return;
     }
 
-    QString imagePath = m_imagePaths.at(m_currentIndex);
+    QString imagePath = m_imagePaths.at(target);
     m_categoryManager->unassignAll(imagePath);
     updateStatus(imagePath);
     updateCategoryButtonStates();
@@ -200,11 +201,12 @@ void MainWindow::refreshCategoryButtons()
 
 void MainWindow::onCategoryButtonToggled(int categoryId)
 {
-    if (m_currentIndex < 0 || m_currentIndex >= m_imagePaths.size() || isCapture()) {
+    const int target = targetIndex();
+    if (target < 0 || target >= m_imagePaths.size() || isCapture()) {
         return;
     }
 
-    QString imagePath = m_imagePaths.at(m_currentIndex);
+    QString imagePath = m_imagePaths.at(target);
     QPushButton *btn = m_categoryButtons.value(categoryId);
     if (!btn) return;
 
@@ -243,7 +245,8 @@ void MainWindow::updateCategoryButtonStates()
     // isCapture(): index sice na platný soubor ukazuje, ale zobrazený snímek
     // obrazovky k němu nepatří — štítek by se přiřadil souboru, který uživatel
     // vůbec nevidí.
-    if (m_currentIndex < 0 || m_currentIndex >= m_imagePaths.size() || isCapture()) {
+    const int target = targetIndex();
+    if (target < 0 || target >= m_imagePaths.size() || isCapture()) {
         for (QPushButton *btn : m_categoryButtons) {
             btn->setChecked(false);
             btn->setEnabled(false);
@@ -251,7 +254,7 @@ void MainWindow::updateCategoryButtonStates()
         return;
     }
 
-    QString imagePath = m_imagePaths.at(m_currentIndex);
+    QString imagePath = m_imagePaths.at(target);
     QList<Category> currentCategories = m_categoryManager->categoriesForImage(imagePath);
 
     QSet<int> assignedIds;

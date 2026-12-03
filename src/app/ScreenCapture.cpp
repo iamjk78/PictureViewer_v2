@@ -93,7 +93,10 @@ protected:
         p.drawPixmap(0, 0, m_background);
         p.fillRect(rect(), QColor(0, 0, 0, 110));
         if (!m_selection.isNull()) {
-            p.drawPixmap(m_selection, m_background, m_selection);
+            const qreal scale = m_background.devicePixelRatio();
+            p.drawPixmap(QRectF(m_selection), m_background,
+                         QRectF(QPointF(m_selection.topLeft()) * scale,
+                                QSizeF(m_selection.size()) * scale));
             p.setPen(QPen(QColor(0, 160, 255), 2));
             p.drawRect(m_selection.adjusted(0, 0, -1, -1));
         }
@@ -176,7 +179,13 @@ ScreenCaptureResult captureScreenRegion(QWidget *parentWindow)
         virtualGeom = virtualGeom.united(s->geometry());
     }
 
-    QPixmap combined(virtualGeom.size());
+    // Skládá se ve fyzických bodech: grabWindow() je vrací v plném rozlišení.
+    qreal scale = 1.0;
+    for (QScreen *s : QGuiApplication::screens()) {
+        scale = qMax(scale, s->devicePixelRatio());
+    }
+    QPixmap combined(virtualGeom.size() * scale);
+    combined.setDevicePixelRatio(scale);
     combined.fill(Qt::black);
     {
         QPainter p(&combined);
@@ -201,7 +210,10 @@ ScreenCaptureResult captureScreenRegion(QWidget *parentWindow)
         return {};
     }
 
-    const QImage img = combined.copy(sel).toImage();
+    QImage img = combined.copy(QRectF(QPointF(sel.topLeft()) * scale, QSizeF(sel.size()) * scale)
+                                   .toRect())
+                     .toImage();
+    img.setDevicePixelRatio(1.0);
     if (img.isNull()) {
         return {};
     }

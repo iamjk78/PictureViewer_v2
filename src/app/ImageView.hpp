@@ -44,6 +44,8 @@ public:
     bool loadPdf(const QString &path);
     // Uživatel přešel jinam: ukončí čtení na pozadí a jeho výsledek zahodí.
     void cancelPendingLoad();
+    // Velké PDF nebo GIF se ještě čte.
+    bool isLoadPending() const { return !m_pendingPdf.isEmpty() || m_readingAnimation; }
     void fitToWindow();
     void resetZoom();
     void zoomIn();
@@ -79,6 +81,7 @@ public:
 signals:
     void pdfPageChanged(int page, int totalPages);
     void pdfLoadFailed(const QString &path);
+    void pdfLoaded();   // na pozadí čtené PDF je zobrazené
     // false = není to animace (volající ji zobrazí jako obyčejný obrázek).
     void animationLoaded(const QString &path, bool animated);
     void contextMenuRequested(const QPoint &globalPos);   // pravý klik nad pohledem
@@ -147,6 +150,7 @@ private:
     QTimer *m_pdfRerenderTimer = nullptr;
     QTimer *m_pdfFirstRenderTimer = nullptr;   // odložené čtení velkého PDF
     QString m_pendingPdf;        // velké PDF, které se teprve čte
+    bool m_readingAnimation = false;
     CancelFlag m_readCancel;     // k běžícímu čtení na pozadí
     QBuffer m_movieData;         // animace se přehrává z paměti
     QMovie *m_movie = nullptr;   // aktivní animovaný GIF (jinak nullptr)

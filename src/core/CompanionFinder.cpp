@@ -93,7 +93,9 @@ QStringList CompanionFinder::findCompanions(const QString &filePath)
         // Stejná přípona jako zdroj by dala IDENTICKÝ název souboru (stejný
         // základ + stejná přípona = stejný soubor) — nemůže jít o pár, jen
         // o zdroj sám; přeskočit bez zbytečného stat().
-        if (ext.compare(sourceSuffix, Qt::CaseInsensitive) == 0) {
+        // Pár je jen obrázek k videu. Dva obrázky téhož názvu (foto.jpg a
+        // foto.png) jsou samostatné soubory — export nesmí smazat originál.
+        if (isVideoFile(ext) == isVideoFile(sourceSuffix)) {
             continue;
         }
         // Na souborových systémech rozlišujících velikost písmen (Linux, APFS
@@ -167,8 +169,9 @@ QStringList CompanionIndex::companionsOf(const QString &filePath) const
 
     QStringList companions;
     for (const QString &candidate : m_byKey.value(indexKey(source))) {
-        // Stejná přípona = zdroj sám (stejná logika jako findCompanions()).
-        if (QFileInfo(candidate).suffix().compare(source.suffix(), Qt::CaseInsensitive) == 0) {
+        // Jen obrázek ↔ video (stejná logika jako findCompanions()).
+        if (isVideoFile(QStringLiteral(".") + QFileInfo(candidate).suffix())
+            == isVideoFile(sourceSuffix)) {
             continue;
         }
         if (isSourceCode(QFileInfo(candidate))) {

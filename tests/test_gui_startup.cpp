@@ -956,6 +956,50 @@ private slots:
         QCOMPARE(loaded.count(), 0);
     }
 
+    // Nový výpis složky během dekódování a Esc nesmí nechat miniaturu jako
+    // hotový obrázek (šla by uložit přes originál).
+    void window_cancelledFolderLoadDoesNotKeepThumbnailAsImage()
+    {
+        writeConfigForDelete();
+        QTemporaryDir dir;
+        makeImages(dir.path(), 8);
+        QImage big(6000, 6000, QImage::Format_RGB32);
+        big.fill(Qt::red);
+        // Poslední v řadě; otevírá se prostřední soubor, aby se nepřednačetl.
+        QVERIFY(big.save(dir.filePath("zz_big.jpg"), "JPEG"));
+
+        MainWindow window;
+        window.resize(1000, 2400);   // celý panel viditelný = vzniknou všechny miniatury
+        window.show();
+        window.openFile(dir.filePath("img_4.jpg"));
+        auto *view = window.findChild<ImageView *>();
+        auto *panel = window.findChild<ThumbnailPanel *>();
+        QTRY_COMPARE_WITH_TIMEOUT(panel->count(), 9, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!view->displayedImage().isNull(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!panel->iconAt(8).isNull(), 20000);
+
+        QTest::keyClick(&window, Qt::Key_Down);   // poslední obrázek
+        // Scénář dává smysl, jen dokud je zobrazená jen miniatura.
+        QVERIFY(!view->displayedImage().isNull());
+        QCOMPARE(view->displayedImage().width(), 192);
+
+        QAction *videos = nullptr;
+        for (QAction *action : window.findChildren<QAction *>()) {
+            if (action->text() == QStringLiteral("Zpracovávat videa")) {
+                videos = action;
+            }
+        }
+        QVERIFY(videos);
+        videos->trigger();                        // nový výpis téže složky
+        // Miniatura nesmí zůstat jako zobrazený obrázek.
+        QVERIFY(view->displayedImage().isNull() || view->displayedImage().size() == big.size());
+        QTest::keyClick(&window, Qt::Key_Escape); // a hned zrušit
+
+        QTRY_COMPARE_WITH_TIMEOUT(view->displayedImage().size(), big.size(), 20000);
+        videos->trigger();                        // vrátit nastavení
+        window.close();
+    }
+
     void imageLoader_prefetchWaitsForTheDisplayedImage()
     {
         QTemporaryDir dir;

@@ -216,11 +216,11 @@ cmake --build . --config Release --parallel
 | `R` | Rename file |
 | `F5` | Reload folder |
 | `[` / `L` , `]` | Rotate left / right |
-| `V` | Play video |
+| `G` | Play video |
 | `Space` | Play / pause (in video) |
 | `+` / `-` | Zoom (images and video) |
 | `0` / `Space` | Original size / fit to window |
-| `Esc` | Leave fullscreen / cancel crop |
+| `Esc` | Cancel crop / leave fullscreen / cancel folder loading, otherwise close |
 
 Right-clicking an image opens a context menu (reveal in Finder, copy image /
 path). Folders and files can also be dropped onto the window.
@@ -231,7 +231,7 @@ path). Folders and files can also be dropped onto the window.
 
 The configuration is **per-profile** and lives in:
 - **macOS**: `~/Library/Preferences/JiriKrejci/PictureViewer/profiles/<profile>/config.ini`
-- **Windows**: `%APPDATA%\JiriKrejci\PictureViewer\profiles\<profile>\config.ini`
+- **Windows**: `%LOCALAPPDATA%\JiriKrejci\PictureViewer\profiles\<profile>\config.ini`
 
 The Settings menu covers:
 - Application appearance (5 UI layouts)

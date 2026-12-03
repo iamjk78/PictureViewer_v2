@@ -3,6 +3,7 @@
 // QPushButton must be included BEFORE MainWindow.hpp to satisfy the
 // elaborated-type-specifier "class QPushButton*" in the MainWindow class body.
 #include "app/ToolbarUtil.hpp"
+#include "core/DisplayName.hpp"
 #include "core/DiagLog.hpp"
 #include "app/ImageLoader.hpp"
 #include <QPushButton>
@@ -128,7 +129,7 @@ void MainWindow::refreshMoveButtons()
     for (const MoveButtonInfo &info : buttons) {
         QPushButton *btn = new QPushButton(info.name);
         btn->setFlat(false);
-        btn->setToolTip(info.folder);
+        btn->setToolTip(shownName(info.folder));
 
         const QColor color(info.color.isEmpty() ? defaultItemColor() : info.color);
         const QString textColor = color.lightness() > 128 ? "#000000" : "#FFFFFF";
@@ -263,7 +264,7 @@ void MainWindow::onMoveButtonDelete(int moveButtonId)
 
     const int result = QMessageBox::question(this, tr("Odstranit tlačítko"),
         tr("Opravdu chcete odstranit tlačítko přesunu '%1'?\n"
-           "Cílová složka ani přesunuté soubory nebudou dotčeny.").arg(name),
+           "Cílová složka ani přesunuté soubory nebudou dotčeny.").arg(shownName(name)),
         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (result != QMessageBox::Yes) {
         return;
@@ -354,7 +355,7 @@ bool MainWindow::performSingleMove(const QString &filePath, const QString &targe
     } else {
         reason = tr("soubor je stále zamčený — zkuste zavřít video a zkusit znovu");
     }
-    m_statusLabel->setText(tr("Nepodařilo se přesunout '%1': %2").arg(fileInfo.fileName(), reason));
+    m_statusLabel->setText(tr("Nepodařilo se přesunout '%1': %2").arg(shownName(fileInfo.fileName()), reason));
     return false;
 }
 
@@ -578,7 +579,7 @@ void MainWindow::undoLastGroup(QList<MoveGroup> &history, const QString &notFoun
         if (QFile::exists(movedPath) && QFile::exists(originalPath)) {
             QMessageBox::warning(this, tr("Nelze vrátit"),
                 tr("V původním umístění již soubor '%1' existuje.")
-                    .arg(QFileInfo(originalPath).fileName()));
+                    .arg(shownName(QFileInfo(originalPath).fileName())));
             return;
         }
     }

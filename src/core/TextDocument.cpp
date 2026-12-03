@@ -309,6 +309,73 @@ QString wrapLongLines(const QString &text, qsizetype maxLength)
     return result;
 }
 
+namespace {
+
+// Qt založí pro tabulku mřížku řádky × sloupce, i když buňky chybí: pár kB
+// značek tak umí zamrazit okno na desítky sekund.
+constexpr qint64 kMaxGridCells = 20000;
+
+qint64 tableGridCells(const QString &html, const QRegularExpression &tag)
+{
+    struct Table { qint64 rows = 1; qint64 columns = 0; qint64 widest = 0; };
+    static const QRegularExpression span(
+        QStringLiteral("colspan\\s*+=\\s*+[\"']?+(\\d{1,3})"), QRegularExpression::CaseInsensitiveOption);
+    QList<Table> open;
+    qint64 total = 0;
+    for (auto it = tag.globalMatch(html); it.hasNext();) {
+        const QRegularExpressionMatch match = it.next();
+        const bool closing = !match.capturedView(1).isEmpty();
+        const QString name = match.captured(2).toLower();
+        if (name == QLatin1String("table")) {
+            if (!closing) {
+                open.append(Table{});
+            } else if (!open.isEmpty()) {
+                const Table done = open.takeLast();
+                total += done.rows * done.widest;
+            }
+        } else if (open.isEmpty() || closing) {
+            continue;
+        } else if (name == QLatin1String("tr")) {
+            ++open.last().rows;
+            open.last().columns = 0;
+        } else if (name == QLatin1String("td") || name == QLatin1String("th")) {
+            const auto spanned = span.match(match.captured(0));
+            Table &table = open.last();
+            table.columns += qMax(1, spanned.hasMatch() ? spanned.captured(1).toInt() : 1);
+            table.widest = qMax(table.widest, table.columns);
+        }
+    }
+    for (const Table &table : std::as_const(open)) {
+        total += table.rows * table.widest;
+    }
+    return total;
+}
+
+} // namespace
+
+bool hasHugeMarkdownTable(const QString &markdown)
+{
+    // Za řádkem s pomlčkami patří do tabulky všechny řádky až po prázdný,
+    // i bez svislítek.
+    static const QRegularExpression delimiter(QStringLiteral("\\A[\\s>]*+[\\s:|-]*-[\\s:|-]*\\z"));
+    qint64 total = 0;
+    qint64 columns = 0;   // 0 = mimo tabulku
+    for (const QStringView line : QStringView(markdown).split(u'\n')) {
+        if (line.trimmed().isEmpty()) {
+            columns = 0;
+        } else if (columns > 0) {
+            total += columns;
+        } else if (line.contains(u'|') && delimiter.matchView(line).hasMatch()) {
+            columns = line.count(u'|') + 1;
+            total += columns;
+        }
+        if (total > kMaxGridCells) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QString limitTableNesting(const QString &html, int maxDepth)
 {
     // Komentáře pryč a atributy v uvozovkách číst celé — falešné </table> v nich
@@ -320,6 +387,9 @@ QString limitTableNesting(const QString &html, int maxDepth)
     QString input = html;
     input.remove(comment);
     input = limitCellSpans(input);
+    if (tableGridCells(input, tag) > kMaxGridCells) {
+        maxDepth = 0;   // všechny tabulky rozložit na prostý obsah
+    }
 
     QString result;
     result.reserve(input.size());
@@ -327,10 +397,13 @@ QString limitTableNesting(const QString &html, int maxDepth)
     int depth = 0;
     // Hluboké vnoření jiných prvků sazbu zdržuje také (desítky sekund). Značky
     // nad mezí se vypustí; <p> a <li> se nepočítají, zavírají se samy.
-    static const QSet<QString> nesting = {
-        u"div"_s, u"span"_s, u"font"_s, u"b"_s, u"i"_s, u"u"_s, u"em"_s, u"strong"_s,
-        u"ul"_s, u"ol"_s, u"dl"_s, u"blockquote"_s, u"center"_s, u"pre"_s, u"small"_s,
-        u"big"_s, u"sub"_s, u"sup"_s, u"a"_s, u"s"_s, u"code"_s, u"tt"_s};
+    // Počítá se každý prvek, který se musí zavřít (i neznámý — Qt ho vnoří také).
+    static const QSet<QString> flat = {
+        u"area"_s, u"base"_s, u"br"_s, u"col"_s, u"embed"_s, u"hr"_s, u"img"_s, u"input"_s,
+        u"link"_s, u"meta"_s, u"source"_s, u"track"_s, u"wbr"_s, u"param"_s, u"p"_s, u"li"_s,
+        u"tr"_s, u"td"_s, u"th"_s, u"thead"_s, u"tbody"_s, u"tfoot"_s, u"dt"_s, u"dd"_s,
+        u"option"_s, u"optgroup"_s, u"colgroup"_s, u"caption"_s, u"table"_s, u"html"_s,
+        u"head"_s, u"body"_s};
     constexpr int kMaxElementDepth = 40;
     int elements = 0;
     int dropped = 0;
@@ -351,15 +424,15 @@ QString limitTableNesting(const QString &html, int maxDepth)
             } else if (name == QLatin1String("tr") || name == QLatin1String("td")
                        || name == QLatin1String("th") || name == QLatin1String("tbody")
                        || name == QLatin1String("thead") || name == QLatin1String("tfoot")) {
-                replacement = closing && name == QLatin1String("tr") ? QStringLiteral("<br>")
-                                                                     : QStringLiteral(" ");
+                replacement = !closing && name == QLatin1String("tr") ? QStringLiteral("<br>")
+                                                                      : QStringLiteral(" ");
                 replace = true;
             }
         }
         if (isTable && closing && depth > 0) {
             --depth;
         }
-        if (nesting.contains(name) && !match.capturedView(0).endsWith(u"/>")) {
+        if (!flat.contains(name) && !match.capturedView(0).endsWith(u"/>")) {
             if (!closing && elements >= kMaxElementDepth) {
                 ++dropped;
                 replace = true;

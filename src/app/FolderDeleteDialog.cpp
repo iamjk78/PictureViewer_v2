@@ -1,4 +1,5 @@
 #include "app/FolderDeleteDialog.hpp"
+#include "core/DisplayName.hpp"
 
 #include <QDialogButtonBox>
 #include <QLabel>
@@ -20,7 +21,7 @@ FolderDeleteConfirmDialog::FolderDeleteConfirmDialog(const QString &folderPath,
 
     QVBoxLayout *mainLayout = new QVBoxLayout(this);
 
-    QLabel *pathLabel = new QLabel(tr("<b>Smazat celou složku (do koše)?</b><br>%1").arg(folderPath));
+    QLabel *pathLabel = new QLabel(tr("<b>Smazat celou složku (do koše)?</b><br>%1").arg(shownName(folderPath)));
     pathLabel->setWordWrap(true);
     mainLayout->addWidget(pathLabel);
 

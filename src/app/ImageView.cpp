@@ -103,6 +103,7 @@ void ImageView::cancelPendingLoad()
         m_readCancel.reset();
     }
     m_pendingPdf.clear();
+    m_readingAnimation = false;
     m_pdfFirstRenderTimer->stop();
 }
 
@@ -119,7 +120,7 @@ void ImageView::readInBackground(const QString &path,
             done(watcher->result());
         }
     });
-    watcher->setFuture(QtConcurrent::run([path, cancel] {
+    watcher->setFuture(QtConcurrent::run(ioPool(), [path, cancel] {
         return readUnlessCancelled(path, kMaxBufferedBytes + 1, *cancel);
     }));
 }
@@ -191,7 +192,9 @@ bool ImageView::loadAnimation(const QString &path)
 void ImageView::requestAnimation(const QString &path)
 {
     cancelPendingLoad();
+    m_readingAnimation = true;
     readInBackground(path, [this, path](const std::optional<QByteArray> &data) {
+        m_readingAnimation = false;
         const bool animated = data && data->size() <= kMaxBufferedBytes && playAnimation(*data);
         emit animationLoaded(path, animated);
     });
@@ -681,15 +684,22 @@ void ImageView::readPendingPdf()
     if (path.isEmpty()) {
         return;
     }
-    readInBackground(path, [this, path](const std::optional<QByteArray> &data) {
+    auto finish = [this, path](bool loaded) {
         m_pendingPdf.clear();
-        const bool loaded = data && (data->size() <= kMaxBufferedBytes ? m_pdfHandler->load(*data)
-                                                                       : m_pdfHandler->load(path));
         if (loaded) {
             renderPdfPage(0);
+            emit pdfLoaded();
         } else {
             emit pdfLoadFailed(path);
         }
+    };
+    // Obří PDF se do paměti nenačítá — otevře se přímo ze souboru.
+    if (QFileInfo(path).size() > kMaxBufferedBytes) {
+        finish(m_pdfHandler->load(path));
+        return;
+    }
+    readInBackground(path, [this, finish](const std::optional<QByteArray> &data) {
+        finish(data && m_pdfHandler->load(*data));
     });
 }
 

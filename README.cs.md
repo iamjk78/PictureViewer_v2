@@ -206,11 +206,11 @@ cmake --build . --config Release --parallel
 | `R` | Přejmenovat soubor |
 | `F5` | Znovu načíst složku |
 | `[` / `L` , `]` | Otočit doleva / doprava |
-| `V` | Spustit video |
+| `G` | Spustit video |
 | `Space` | Přehrát / pauza (ve videu) |
 | `+` / `-` | Zoom (obrázky i video) |
 | `0` / `Space` | Originální velikost / přizpůsobit oknu |
-| `Esc` | Konec fullscreenu / zrušit ořez |
+| `Esc` | Zrušit ořez / konec fullscreenu / zrušit načítání složky, jinak zavřít |
 
 Pravým tlačítkem nad obrázkem se otevře kontextové menu (Zobrazit ve Finderu,
 kopírovat obrázek / cestu). Složku nebo soubor lze také přetáhnout do okna.
@@ -221,7 +221,7 @@ kopírovat obrázek / cestu). Složku nebo soubor lze také přetáhnout do okna
 
 Konfigurace je **per-profil** a ukládá se v:
 - **macOS**: `~/Library/Preferences/JiriKrejci/PictureViewer/profiles/<profil>/config.ini`
-- **Windows**: `%APPDATA%\JiriKrejci\PictureViewer\profiles\<profil>\config.ini`
+- **Windows**: `%LOCALAPPDATA%\JiriKrejci\PictureViewer\profiles\<profil>\config.ini`
 
 Menu Nastavení přistupuje k:
 - Vzhled aplikace (5 rozložení UI)

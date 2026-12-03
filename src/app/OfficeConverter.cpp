@@ -95,10 +95,17 @@ OfficeConverter::OfficeConverter(QObject *parent)
 
 OfficeConverter::~OfficeConverter()
 {
+    *m_abandonCopy = true;
     if (m_process != nullptr) {
         disconnect(m_process, nullptr, this, nullptr);
-        m_process->kill();
-        m_process->waitForFinished(3000);
+        if (m_process->state() != QProcess::NotRunning) {
+            // Zabitý PowerShell by nechal běžet skrytý Word/Excel a změněná
+            // nastavení. Skript se nechá doběhnout i po zavření aplikace; jeho
+            // soubory uklidí příští spuštění.
+            m_process->setParent(nullptr);
+            m_createdFiles.removeAll(m_runningCopy);
+            m_createdFiles.removeAll(m_runningPdf);
+        }
     }
     for (const QString &file : std::as_const(m_createdFiles)) {
         QFile::remove(file);
@@ -216,7 +223,7 @@ void OfficeConverter::startNext()
             startProcess(copy, script, pdf);
         }
     });
-    watcher->setFuture(QtConcurrent::run([source = m_running, copy, abandon = m_abandonCopy] {
+    watcher->setFuture(QtConcurrent::run(ioPool(), [source = m_running, copy, abandon = m_abandonCopy] {
         return copyUnlessAbandoned(source, copy, *abandon);
     }));
 }

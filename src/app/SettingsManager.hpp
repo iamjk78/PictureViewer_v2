@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <QByteArray>
 #include <QDateTime>
 #include <QList>
@@ -171,6 +172,8 @@ public:
     QString effectiveThumbnailCacheDir() const;
 
 private:
+    void storeMoveButtons(const QList<MoveButtonInfo> &buttons);
+    bool updateMoveButton(int id, const std::function<void(MoveButtonInfo &)> &change);
     QSettings *m_settings;
     QString    m_profileName;
 };

@@ -1,4 +1,5 @@
 #include "app/VideoPlayer.hpp"
+#include "core/DisplayName.hpp"
 
 #include "app/SettingsManager.hpp"
 
@@ -76,7 +77,7 @@ VideoPlayer::VideoPlayer(SettingsManager *settings, QWidget *parent)
         stopPlayback();
         emit playbackError(
             tr("Video se nepodařilo načíst (%1) — soubor může být poškozený.")
-                .arg(QFileInfo(m_currentPath).fileName()));
+                .arg(shownName(QFileInfo(m_currentPath).fileName())));
     });
 
     // ── Overlay pro stav bufferu ──────────────────────────────────────────────
@@ -279,7 +280,7 @@ void VideoPlayer::recreatePlayer()
     connect(m_player, &QMediaPlayer::errorOccurred, this,
             [this](QMediaPlayer::Error error, const QString &message) {
                 diag::log(QStringLiteral("video %1: chyba %2: %3")
-                              .arg(QFileInfo(m_currentPath).fileName())
+                              .arg(shownName(QFileInfo(m_currentPath).fileName()))
                               .arg(static_cast<int>(error)).arg(message));
                 // Nepodporovaný formát se opakováním nespraví.
                 if (error != QMediaPlayer::FormatError && m_playAttempt < MaxPlayAttempts) {
@@ -300,7 +301,7 @@ void VideoPlayer::recreatePlayer()
                     const QString name = QFileInfo(m_currentPath).fileName();
                     emit playbackError(
                         tr("Video %1 se nepodařilo přehrát: %2")
-                            .arg(name, message.isEmpty() ? tr("neznámá chyba") : message));
+                            .arg(shownName(name), message.isEmpty() ? tr("neznámá chyba") : message));
                 }
             });
 

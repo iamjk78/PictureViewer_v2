@@ -62,7 +62,7 @@ jobs:
           # Novější Qt (6.11+) má na Windows jiné uspořádání, které aqtinstall 3.3 nezná.
           version: '6.10.3'
           modules: 'qtpdf qtmultimedia'
-          cache: true
+          cache: ${{ github.ref_type != 'tag' }}   # vydání se nestaví z cache
 
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

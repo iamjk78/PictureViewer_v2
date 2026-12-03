@@ -27,6 +27,7 @@ public:
     {
         m_baseDirectory = directory;
         m_imagesLoaded = 0;
+        m_pixelsLoaded = 0;
     }
 
     QVariant loadResource(int type, const QUrl &name) override;
@@ -34,6 +35,7 @@ public:
 private:
     QString m_baseDirectory;
     int m_imagesLoaded = 0;
+    qint64 m_pixelsLoaded = 0;
 };
 
 // Zobrazení textových dokumentů (txt, md, html, csv) a hlášení o převodu

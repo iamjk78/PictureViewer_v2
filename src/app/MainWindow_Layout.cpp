@@ -26,6 +26,7 @@ namespace pictureviewer {
 void MainWindow::setupDock()
 {
     auto *dock = new QDockWidget(tr("Náhledy"), this);
+    dock->setObjectName(QStringLiteral("thumbnailDock"));
     dock->setWidget(m_thumbnailPanel);
     dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetClosable);
     addDockWidget(Qt::LeftDockWidgetArea, dock);
@@ -36,6 +37,7 @@ void MainWindow::setupDock()
 
     m_metadataPanel = new MetadataPanel(this);
     m_metadataDock = new QDockWidget(tr("Informace"), this);
+    m_metadataDock->setObjectName(QStringLiteral("metadataDock"));
     m_metadataDock->setWidget(m_metadataPanel);
     m_metadataDock->setFeatures(QDockWidget::DockWidgetMovable);
     addDockWidget(Qt::RightDockWidgetArea, m_metadataDock);

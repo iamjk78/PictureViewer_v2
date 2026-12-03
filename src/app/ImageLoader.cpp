@@ -2,6 +2,7 @@
 
 #include "core/DiagLog.hpp"
 
+#include "core/CancellableRead.hpp"
 #include "core/CloudFile.hpp"
 #include "core/SafeImage.hpp"
 #include <QFile>
@@ -177,7 +178,7 @@ void ImageLoader::validateAsync(const QString &path, const QString &stamp)
             emit imageChangedOnDisk(path);
         }
     });
-    watcher->setFuture(QtConcurrent::run([path, stamp] { return cacheKey(path) == stamp; }));
+    watcher->setFuture(QtConcurrent::run(ioPool(), [path, stamp] { return cacheKey(path) == stamp; }));
 }
 
 void ImageLoader::startDecode(const QString &path)
@@ -250,6 +251,11 @@ void ImageLoader::startDecode(const QString &path)
             sanitizeSvgSource(reader, buffer, path);
             reader.setAutoTransform(true);   // EXIF orientace
             result.image = reader.read();
+            // Po chybě čtení (výpadek sítě) vrátí JPEG/TIFF také useknutý
+            // obrázek — nesmí se zobrazit ani uložit do cache.
+            if (file.error() != QFileDevice::NoError) {
+                result.image = {};
+            }
         }
         if (file.refused() || (*skip && result.image.isNull())) {
             result.skipped = true;

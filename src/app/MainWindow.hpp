@@ -102,6 +102,7 @@ public:
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
+    void changeEvent(QEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -415,6 +416,7 @@ private:
     // na macOS/Qt spolehlivě nevrací přesně stejnou pozici/velikost, proto se
     // ukládá a po exitFullscreen() se vynuceně obnoví.
     QRect m_geometryBeforeFullscreen;
+    bool m_maximizedBeforeFullscreen = false;
     bool m_shuttingDown = false;
     bool m_thumbnailDockWasVisible = true;   // stav panelu před vstupem do fullscreenu
     // Stav sekundárních toolbarů před vstupem do fullscreenu (viz enterFullscreen/exitFullscreen).
@@ -533,6 +535,10 @@ private:
     // false (a hlášení) = soubor se od zobrazení na disku změnil.
     bool stillSameFile(const QString &path);
     // Opustí rozpracované načítání dokumentu, obrázku, stahování i převod.
+    // Soubor, na který míří akce (v mřížce Galerie zvýrazněná položka).
+    int targetIndex() const;
+    // false = uživatel nechce zahodit neuložené úpravy.
+    bool confirmDiscardEdits();
     // Výsledky čtení na pozadí z ImageView.
     void onAnimationLoaded(const QString &path, bool animated);
     void onPdfLoadFailed(const QString &path);

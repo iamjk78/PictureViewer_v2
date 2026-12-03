@@ -31,6 +31,7 @@
 #include "app/UpdateChecker.hpp"
 #include "app/FileRetry.hpp"
 #include "core/SafeImage.hpp"
+#include "core/DisplayName.hpp"
 #include "core/BulkDirectoryLister.hpp"
 #include "core/CompanionFinder.hpp"
 #include "core/ContentState.hpp"
@@ -782,7 +783,26 @@ private slots:
 
         const QStringList found = CompanionFinder::findCompanions(dir.filePath("123.jpg"));
         QCOMPARE(companionNames(found),
-                 (QStringList{QStringLiteral("123.mp4"), QStringLiteral("123.png")}));
+                 (QStringList{QStringLiteral("123.mp4")}));
+    }
+
+    // Nové ochrany proti zamrznutí a zneužití názvu.
+    void textDocument_boundsTableGridAndMarkdownTables()
+    {
+        const QString grid = QStringLiteral("<table><tr>") + QStringLiteral("<td>").repeated(1000)
+                             + QStringLiteral("<tr>").repeated(1000) + QStringLiteral("</table>");
+        QVERIFY(!textdoc::limitTableNesting(grid, 8).contains(QStringLiteral("<table")));
+        const QString small = QStringLiteral("<table><tr><td>a</td><td>b</td></tr></table>");
+        QCOMPARE(textdoc::limitTableNesting(small, 8), small);
+        QCOMPARE(textdoc::limitTableNesting(QStringLiteral("<cite>").repeated(1000), 8)
+                     .count(QStringLiteral("<cite>")), 40);
+
+        const QString wide = QStringLiteral("|") + QStringLiteral("a|").repeated(100)
+                             + QStringLiteral("\n|") + QStringLiteral("-|").repeated(100)
+                             + QStringLiteral("\n") + QStringLiteral("x\n").repeated(2000);
+        QVERIFY(textdoc::hasHugeMarkdownTable(wide));
+        QVERIFY(!textdoc::hasHugeMarkdownTable(QStringLiteral("a|b\n-|-\n1|2\n\nx\n").repeated(10)));
+        QCOMPARE(shownName(QStringLiteral("<b>x</b>.jpg")), QStringLiteral("‹b›x‹/b›.jpg"));
     }
 
     void companionFinder_videoFindsImage()
@@ -2234,8 +2254,10 @@ private slots:
         QVERIFY(s.deleteFile);      // akce nad souborem a procházení zůstávají
         QVERIFY(s.next);
 
-        // PDF ořez a snímek obrazovky se načítáním obrázku netýkají.
+        // Ani teprve čtené PDF nejde ořezat — vidět je jen zástupný obrázek.
         st.kind = ContentKind::Pdf;
+        QVERIFY(!deriveActionStates(st).crop);
+        st.contentLoading = false;
         QVERIFY(deriveActionStates(st).crop);
     }
 
@@ -2485,7 +2507,7 @@ private slots:
         }
         // a pár konkrétních, ať test nestojí jen na shodě dvou prázdných výsledků
         QCOMPARE(companionNames(index.companionsOf(dir.filePath("123.jpg"))),
-                 (QStringList{QStringLiteral("123.mp4"), QStringLiteral("123.png")}));
+                 (QStringList{QStringLiteral("123.mp4")}));
         QVERIFY(index.companionsOf(dir.filePath("doc.jpg")).isEmpty());   // PDF se nepáruje
         QVERIFY(index.companionsOf(dir.filePath("doc.pdf")).isEmpty());
         QVERIFY(index.companionsOf(dir.filePath("solo.jpg")).isEmpty());

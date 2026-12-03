@@ -38,6 +38,9 @@ QString stripScriptsAndStyles(const QString &html);
 // Omezí i hloubku ostatních vnořených prvků a šířku buněk (colspan/rowspan).
 QString limitTableNesting(const QString &html, int maxDepth);
 
+// Markdown tabulka tak velká, že by její sazba zamrazila okno.
+bool hasHugeMarkdownTable(const QString &markdown);
+
 // Rozdělí řádky delší než maxLength: sazba v Qt roste s délkou řádku
 // kvadraticky (1 MB bez konce řádku = desítky sekund).
 QString wrapLongLines(const QString &text, qsizetype maxLength = 2000);

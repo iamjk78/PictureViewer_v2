@@ -1,4 +1,5 @@
 #include "app/ThumbnailPanel.hpp"
+#include "core/DisplayName.hpp"
 #include "core/DiagLog.hpp"
 
 #include "core/ImageFormats.hpp"
@@ -268,7 +269,7 @@ void ThumbnailPanel::addImageItems(const QStringList &paths)
     m_pathToIndex.reserve(m_pathToIndex.size() + static_cast<qsizetype>(paths.size()));
     for (const QString &path : paths) {
         auto *item = new QListWidgetItem();
-        item->setToolTip(path.section('/', -1));
+        item->setToolTip(shownName(path.section('/', -1)));
         item->setData(Qt::UserRole, path);
         item->setTextAlignment(Qt::AlignCenter);
         item->setSizeHint(QSize(m_thumbSize, m_thumbSize));
@@ -792,7 +793,7 @@ void ThumbnailPanel::updateImagePath(const QString &oldPath, const QString &newP
 {
     if (QListWidgetItem *target = itemForPath(oldPath)) {
         target->setData(Qt::UserRole, newPath);
-        target->setToolTip(newPath.section('/', -1));
+        target->setToolTip(shownName(newPath.section('/', -1)));
         m_pathToIndex[newPath] = m_pathToIndex.take(oldPath);
         // Miniatura (nebo pokus o ni) patří k souboru, ne k jeho starému názvu.
         m_claims->rename(oldPath, newPath);
