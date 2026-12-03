@@ -38,6 +38,32 @@ QString officeApplication(const QString &sourcePath)
 
 } // namespace
 
+namespace {
+
+enum class CopyResult { Done, Failed, Abandoned };
+
+CopyResult copyUnlessAbandoned(const QString &source, const QString &target,
+                               const std::atomic<bool> &abandoned)
+{
+    QFile in(source);
+    QFile out(target);
+    if (!in.open(QIODevice::ReadOnly) || !out.open(QIODevice::WriteOnly)) {
+        return CopyResult::Failed;
+    }
+    while (!abandoned) {
+        const QByteArray chunk = in.read(256 * 1024);
+        if (in.error() != QFileDevice::NoError || out.write(chunk) != chunk.size()) {
+            return CopyResult::Failed;
+        }
+        if (chunk.isEmpty()) {
+            return out.flush() ? CopyResult::Done : CopyResult::Failed;
+        }
+    }
+    return CopyResult::Abandoned;
+}
+
+} // namespace
+
 OfficeConverter::OfficeConverter(QObject *parent)
     : QObject(parent)
     , m_workDir(QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)
@@ -117,11 +143,11 @@ QString OfficeConverter::cachedPdf(const QString &sourcePath) const
 void OfficeConverter::request(const QString &sourcePath)
 {
     if (sourcePath == m_running) {
-        m_abandonCopy = false;
+        *m_abandonCopy = false;
         m_pending.clear();
         return;
     }
-    m_abandonCopy = true;
+    *m_abandonCopy = true;
     m_pending = sourcePath;
     m_delay->start();
 }
@@ -130,7 +156,7 @@ void OfficeConverter::cancelPending()
 {
     m_delay->stop();
     m_pending.clear();
-    m_abandonCopy = true;
+    *m_abandonCopy = true;
 }
 
 void OfficeConverter::startNext()
@@ -167,24 +193,32 @@ void OfficeConverter::startNext()
         return;
     }
 
-    // Zdroj může být na pomalém síťovém disku — kopíruje se mimo UI vlákno.
-    m_abandonCopy = false;
-    auto *watcher = new QFutureWatcher<bool>(this);
-    connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher, copy, script, pdf] {
+    // Zdroj může být na pomalém síťovém disku — kopíruje se mimo UI vlákno
+    // po částech, aby opuštěné kopírování nezabíralo spojení.
+    m_abandonCopy = makeCancelFlag();
+    auto *watcher = new QFutureWatcher<CopyResult>(this);
+    connect(watcher, &QFutureWatcher<CopyResult>::finished, this, [this, watcher, copy, script, pdf] {
         watcher->deleteLater();
-        if (m_abandonCopy) {
+        const CopyResult result = watcher->result();
+        if (*m_abandonCopy || result == CopyResult::Abandoned) {
+            // Mezitím znovu vyžádaný dokument se zkopíruje znovu.
+            if (!*m_abandonCopy) {
+                m_pending = m_running;
+            }
             QFile::remove(copy);
             m_process->deleteLater();
             m_process = nullptr;
             m_running.clear();
             startNext();
-        } else if (!watcher->result()) {
+        } else if (result == CopyResult::Failed) {
             finish(false);
         } else {
             startProcess(copy, script, pdf);
         }
     });
-    watcher->setFuture(QtConcurrent::run([source = m_running, copy] { return QFile::copy(source, copy); }));
+    watcher->setFuture(QtConcurrent::run([source = m_running, copy, abandon = m_abandonCopy] {
+        return copyUnlessAbandoned(source, copy, *abandon);
+    }));
 }
 
 void OfficeConverter::startProcess(const QString &copy, const QString &script, const QString &pdf)

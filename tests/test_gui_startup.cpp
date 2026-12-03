@@ -52,6 +52,7 @@
 #include <QTcpSocket>
 #include <QTextBrowser>
 #include <QTextDocument>
+#include <QAbstractTextDocumentLayout>
 #include <QTemporaryDir>
 
 #include "ExifTestData.hpp"
@@ -68,6 +69,8 @@
 #endif
 #include "core/CloudFile.hpp"
 #include "core/FileStampIndex.hpp"
+#include "core/MailMessage.hpp"
+#include "core/TextDocument.hpp"
 #include "workers/FolderScanWorker.hpp"
 #include "workers/VideoThumbnailWorker.hpp"
 
@@ -865,6 +868,92 @@ private slots:
             QTest::qWait(150);
         }
         QCOMPARE(changed.count(), 0);
+    }
+
+    // Připravené soubory, které dřív zamrazily okno na desítky sekund.
+    void hostileInput_wideTablesLongLinesAndMailQuotes()
+    {
+        QElapsedTimer timer;
+        timer.start();
+        QTextDocument document;
+        document.setHtml(textdoc::limitTableNesting(
+            QStringLiteral("<table><tr><td colspan=60000>a</td></tr></table>").repeated(500)
+                + QStringLiteral("<table><tr><td COLSPAN = '&#54;0000' rowspan=\"60000\">a</td></tr></table>")
+                      .repeated(500),
+            8));
+        document.documentLayout()->documentSize();
+        QVERIFY2(timer.restart() < 5000, "tabulky");
+
+        const QString line = textdoc::wrapLongLines(QString(1024 * 1024, u'x'));
+        QCOMPARE(QString(line).remove(u'\n').size(), 1024 * 1024);
+        document.setPlainText(line);
+        document.documentLayout()->documentSize();
+        QVERIFY2(timer.restart() < 5000, "dlouhý řádek");
+        QCOMPARE(textdoc::wrapLongLines(QStringLiteral("a\nbb ccc\n"), 4),
+                 QStringLiteral("a\nbb \nccc\n"));
+
+        QByteArray eml = "Content-Type: multipart/mixed; boundary=b\r\n\r\n";
+        for (int i = 0; i < 199; ++i) {
+            eml += "--b\r\nContent-Type: text/plain; name=\"" + QByteArray(180, '\\') + "\r\n\r\nx\r\n";
+        }
+        mail::parseEml(eml + "--b--\r\n");
+        QVERIFY2(timer.elapsed() < 2000, "parametr hlavičky");
+    }
+
+    // Dekodér JPEG vrátí po přerušeném čtení useknutý obrázek — ten se nesmí
+    // dostat do cache (uložení by jím přepsalo originál).
+    void imageLoader_neverCachesCancelledDecode()
+    {
+        QTemporaryDir dir;
+        QImage noise(5000, 4000, QImage::Format_RGB32);
+        for (int y = 0; y < noise.height(); ++y) {
+            QRgb *line = reinterpret_cast<QRgb *>(noise.scanLine(y));
+            QRandomGenerator::global()->fillRange(line, noise.width());
+        }
+        const QString path = dir.filePath("noise.jpg");
+        QVERIFY(noise.save(path, "JPEG", 95));
+        const QImage full = QImage(path).convertToFormat(QImage::Format_RGB32);
+        const int last = full.height() - 1;
+
+        for (const int delayMs : {1, 5, 10, 20, 40, 80}) {
+            ImageLoader loader;
+            QSignalSpy ready(&loader, &ImageLoader::imageReady);
+            loader.request(path);
+            QTest::qSleep(delayMs);
+            loader.skipPending();
+            QVERIFY(loader.waitForDone(10000));
+            QTest::qWait(50);
+            const QImage cached = loader.cachedImage(path).convertToFormat(QImage::Format_RGB32);
+            if (!cached.isNull()) {
+                QVERIFY2(cached.copy(0, last, full.width(), 1) == full.copy(0, last, full.width(), 1),
+                         qPrintable(QStringLiteral("useknutý po %1 ms").arg(delayMs)));
+            }
+            // Nové vyžádání musí vždy dát celý obrázek.
+            loader.request(path);
+            QTRY_VERIFY_WITH_TIMEOUT(!loader.cachedImage(path).isNull(), 10000);
+        }
+    }
+
+    // SVG vydávané za GIF se nesmí vykreslit mimo očištěnou cestu; větší
+    // animace se čte na pozadí a opuštěná se už nespustí.
+    void imageView_animationReadsOnlyRealGifs()
+    {
+        QTemporaryDir dir;
+        QFile svg(dir.filePath("fake.gif"));
+        QVERIFY(svg.open(QIODevice::WriteOnly));
+        svg.write("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"/>");
+        svg.close();
+        ImageView view;
+        QSignalSpy loaded(&view, &ImageView::animationLoaded);
+        QVERIFY(!view.loadAnimation(svg.fileName()));
+
+        view.requestAnimation(svg.fileName());
+        QTRY_COMPARE_WITH_TIMEOUT(loaded.count(), 1, 5000);
+        QCOMPARE(loaded.takeFirst().at(1).toBool(), false);
+        view.requestAnimation(svg.fileName());
+        view.clearImage();
+        QTest::qWait(300);
+        QCOMPARE(loaded.count(), 0);
     }
 
     void imageLoader_prefetchWaitsForTheDisplayedImage()

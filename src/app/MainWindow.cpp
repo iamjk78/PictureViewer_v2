@@ -304,6 +304,8 @@ MainWindow::MainWindow(QWidget *parent)
     // Dokud se načítá prohlížený obrázek, zahřívání cache miniatur stojí.
     connect(m_imageLoader, &ImageLoader::busyChanged, m_thumbnailPanel, &ThumbnailPanel::setViewerBusy);
     connect(m_imageView, &ImageView::contextMenuRequested, this, &MainWindow::showImageContextMenu);
+    connect(m_imageView, &ImageView::animationLoaded, this, &MainWindow::onAnimationLoaded);
+    connect(m_imageView, &ImageView::pdfLoadFailed, this, &MainWindow::onPdfLoadFailed);
 
     m_thumbnailPanel->setDiskCache(m_settingsManager->thumbnailCacheEnabled(),
                                    m_settingsManager->effectiveThumbnailCacheDir());
@@ -451,6 +453,10 @@ void MainWindow::cancelAllWorkers()
     // Cancel + disconnect every signal from ThumbnailWorker to ThumbnailPanel.
     m_thumbnailPanel->shutdown();
 
+    if (m_imageView != nullptr) {
+        m_imageView->cancelPendingLoad();
+    }
+
     // Stop delivering decoded images; running decodes finish into the void.
     if (m_imageLoader != nullptr) {
         m_imageLoader->shutdown();
@@ -507,13 +513,15 @@ void MainWindow::closeEvent(QCloseEvent *event)
     cancelAllWorkers();
     // Vlákno zaseknuté v čtení ze sítě nejde přerušit; déle než pár sekund se
     // na něj nečeká (viz shutdownTimedOut()).
-    // Jeden společný limit pro globální fond i vlastní fondy panelu miniatur.
+    // Jeden společný limit pro globální fond i vlastní fondy (miniatury, dekodér).
     QElapsedTimer shutdownTimer;
     shutdownTimer.start();
     const bool globalDone = QThreadPool::globalInstance()->waitForDone(3000);
     const bool panelDone = m_thumbnailPanel->waitForWorkers(
         static_cast<int>(qMax<qint64>(0, 3000 - shutdownTimer.elapsed())));
-    m_shutdownTimedOut = !(globalDone && panelDone);
+    const bool loaderDone = m_imageLoader->waitForDone(
+        static_cast<int>(qMax<qint64>(0, 3000 - shutdownTimer.elapsed())));
+    m_shutdownTimedOut = !(globalDone && panelDone && loaderDone);
     diag::log(m_shutdownTimedOut
                   ? QStringLiteral("ukončení: vlákna na pozadí se do 3 s nezastavila (čtení ze sítě)")
                   : QStringLiteral("ukončení: vlákna na pozadí doběhla, zavírám čistě"));

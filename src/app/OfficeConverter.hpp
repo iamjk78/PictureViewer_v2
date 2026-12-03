@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/CancellableRead.hpp"
 #include <QHash>
 #include <QObject>
 #include <QString>
@@ -58,7 +59,7 @@ private:
     QString m_runningPdf;
     QStringList m_createdFiles;
     QProcess *m_process = nullptr;   // nenulový = běží převod (i fáze kopírování)
-    bool m_abandonCopy = false;      // uživatel odešel dřív, než se spustil Office
+    CancelFlag m_abandonCopy = makeCancelFlag();   // uživatel odešel dřív, než se spustil Office
     QTimer *m_timeout;
     QTimer *m_delay;   // rychlé prolistování nesmí spouštět Office pro každý soubor
     int m_jobCounter = 0;

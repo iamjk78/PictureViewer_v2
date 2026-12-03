@@ -233,8 +233,8 @@ void WebPreviewView::clear()
 
 void WebPreviewView::scrollPage(bool forward)
 {
+    // Během načítání se klávesa spolkne — "není kam rolovat" se ještě neví.
     if (m_web == nullptr || m_loading) {
-        emit scrollRefused(forward);
         return;
     }
     NSString *script = [NSString
@@ -246,8 +246,9 @@ void WebPreviewView::scrollPage(bool forward)
     const quint64 request = m_request;
     [static_cast<PVPreviewWebView *>(m_web)
         evaluateJavaScript:script
-         completionHandler:^(id moved, NSError *) {
-             if (!self.isNull() && self->m_request == request && ![moved boolValue]) {
+         completionHandler:^(id moved, NSError *error) {
+             if (!self.isNull() && self->m_request == request && error == nil && moved != nil
+                 && ![moved boolValue]) {
                  emit self->scrollRefused(forward);
              }
          }];

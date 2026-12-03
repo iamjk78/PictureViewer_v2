@@ -35,7 +35,11 @@ QString stripScriptsAndStyles(const QString &html);
 
 // Tabulky vnořené hlouběji než maxDepth rozloží na prostý obsah: sazba v Qt
 // s každou úrovní zdražuje násobně a pár set bajtů by zamrazilo aplikaci.
-// Omezí i hloubku ostatních vnořených prvků.
+// Omezí i hloubku ostatních vnořených prvků a šířku buněk (colspan/rowspan).
 QString limitTableNesting(const QString &html, int maxDepth);
+
+// Rozdělí řádky delší než maxLength: sazba v Qt roste s délkou řádku
+// kvadraticky (1 MB bez konce řádku = desítky sekund).
+QString wrapLongLines(const QString &text, qsizetype maxLength = 2000);
 
 } // namespace pictureviewer::textdoc

@@ -571,6 +571,12 @@ void MainWindow::loadFolder(const QString &folderPath)
         refreshFolderNavData();
     }
 
+    // Rozdělané načítání a video z předchozího místa skončí hned, ne až po skenu.
+    if (stopVideoIfPlaying()) {
+        scheduleVideoThumbnailResume();
+    }
+    cancelContentLoading();
+
     m_indexBeforeScan = -1;
     if (!m_requestedFile.isEmpty()) {
         displayPathEarly(m_requestedFile);
@@ -797,7 +803,8 @@ void MainWindow::showImage(int index)
             return;
         }
         kind = contentstate::ContentKind::Pdf;
-    } else if (isGif && m_imageView->loadAnimation(path)) {
+    } else if (isGif && QFileInfo(path).size() <= ImageView::kImmediateGifBytes
+               && m_imageView->loadAnimation(path)) {
         // Jen skutečně běžící animace je AnimatedGif — statický GIF jde níž jako
         // obyčejný obrázek (jde ho otočit i oříznout).
         m_pendingDisplayPath.clear();
@@ -815,7 +822,11 @@ void MainWindow::showImage(int index)
             } else {
                 m_imageView->clearImage();   // nenechat pod novým souborem ten předchozí
             }
-            m_imageLoader->request(path);
+            if (isGif && QFileInfo(path).size() > ImageView::kImmediateGifBytes) {
+                m_imageView->requestAnimation(path);   // viz onAnimationLoaded()
+            } else {
+                m_imageLoader->request(path);
+            }
         }
     }
 
@@ -969,7 +980,10 @@ void MainWindow::onOfficeConversionFailed(const QString &sourcePath, const QStri
 void MainWindow::displayPathEarly(const QString &path)
 {
     const QString suffix = "." + QFileInfo(path).suffix();
+    // Předchozí dokument nebo video nesmí zůstat vidět.
+    m_centralStack->setCurrentWidget(m_imageView);
     if (isViewableDocument(suffix) || isCloudOnly(path)) {
+        m_imageView->clearImage();
         return;   // dokument a nestažený soubor zobrazí až showImage() po skenu
     }
     if (isPdfFile(suffix)) {
@@ -1051,6 +1065,28 @@ void MainWindow::onImageDecoded(const QString &path, const QImage &image)
     m_shownStamp = m_imageLoader->cachedStamp(path);
     m_imageView->setImage(image);
     applyActionStates();
+}
+
+void MainWindow::onAnimationLoaded(const QString &path, bool animated)
+{
+    if (path != m_pendingDisplayPath) {
+        return;
+    }
+    if (!animated) {
+        m_imageLoader->request(path);
+        return;
+    }
+    m_pendingDisplayPath.clear();
+    m_shownStamp.clear();
+    setContentKind(contentstate::ContentKind::AnimatedGif);
+}
+
+void MainWindow::onPdfLoadFailed(const QString &path)
+{
+    if (m_contentKind == contentstate::ContentKind::Pdf) {
+        setContentKind(contentstate::ContentKind::None);
+    }
+    m_statusLabel->setText(tr("Nepodařilo se načíst soubor: %1").arg(path));
 }
 
 bool MainWindow::stillSameFile(const QString &path)
@@ -1576,6 +1612,11 @@ void MainWindow::renameCurrentImage()
             }
             m_thumbnailPanel->updateImagePath(oldPath, newPath);
             if (oldPath == currentPath) {
+                // Přejmenování obsah nemění — kontrola před přepsáním musí
+                // dál hledět na novou cestu.
+                if (m_shownStamp.startsWith(oldPath + QLatin1Char('|'))) {
+                    m_shownStamp.replace(0, oldPath.size(), newPath);
+                }
                 activeRenamed = true;
                 activeNewPath = newPath;
                 updateStatus(newPath);
@@ -1750,6 +1791,14 @@ void MainWindow::onDeleteCurrentFolder()
 
     stopVideoIfPlaying();
     releaseDisplayedDocument();   // otevřený soubor by na Windows složku zamkl
+#ifdef Q_OS_WIN
+    // Totéž čtení na pozadí (miniatury, přednačítání): složka by nešla do koše
+    // a aplikace by kvůli vlastním souborům nabízela trvalé smazání.
+    cancelContentLoading();
+    suspendVideoThumbnails();
+    m_thumbnailPanel->releaseFiles(3000);
+    m_imageLoader->waitForDone(3000);
+#endif
 
     if (!tryWithRetry([&] { return trashFile(folderToDelete); })) {
         // Typicky síťový disk bez koše, ale i zamčený soubor uvnitř — důvod
@@ -1766,6 +1815,12 @@ void MainWindow::onDeleteCurrentFolder()
                 ? tr("Složku '%1' se nepodařilo smazat celou — část obsahu už může být pryč.")
                       .arg(folderToDelete)
                 : tr("Složka '%1' zůstala.").arg(folderToDelete));
+#ifdef Q_OS_WIN
+            // Obnovit zastavené načítání (a po částečném smazání i výpis).
+            const QString status = m_statusLabel->text();
+            reloadCurrentFolder();
+            m_statusLabel->setText(status);
+#endif
             return;
         }
     }
@@ -1886,6 +1941,7 @@ void MainWindow::updateRecycleButtonState()
 
 void MainWindow::cancelContentLoading()
 {
+    m_imageView->cancelPendingLoad();
     m_documentView->clear();
     m_cloudDownloader->cancel();
     m_officeConverter->cancelPending();

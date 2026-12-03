@@ -83,6 +83,13 @@ public:
     // tohohle by destruktor panelu čekal bez limitu na worker zaseknutý v
     // čtení ze sítě. Vrací false při vypršení limitu.
     bool waitForWorkers(int ms);
+    // Zastaví generování miniatur a počká, až pustí čtené soubory (před
+    // smazáním složky). Obnoví ho nové loadImages().
+    bool releaseFiles(int ms)
+    {
+        cancelActiveWorkers();
+        return waitForWorkers(ms);
+    }
 
     // Prohlížeč právě načítá obrázek (true) / nic nenačítá (false). Dokud
     // načítá, zahřívání cache na pozadí stojí — na pomalém úložišti by

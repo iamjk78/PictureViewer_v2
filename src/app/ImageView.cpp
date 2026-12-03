@@ -20,7 +20,10 @@
 #include <QScrollBar>
 #include <QSize>
 #include <QTimer>
+#include <QFile>
 #include <QFileInfo>
+#include <QFutureWatcher>
+#include <QtConcurrent>
 #include <QTransform>
 #include <QWheelEvent>
 
@@ -41,6 +44,13 @@ QPixmap createPlaceholderPixmap()
 } // namespace
 
 namespace pictureviewer {
+
+namespace {
+// Menší PDF se otevře hned; větší se čte na pozadí, aby šlo listovat dál.
+constexpr qint64 kImmediatePdfBytes = 1024 * 1024;
+// Větší soubory se do paměti nenačítají.
+constexpr qint64 kMaxBufferedBytes = 200 * 1024 * 1024;
+} // namespace
 
 ImageView::ImageView(QWidget *parent)
     : QGraphicsView(parent)
@@ -70,24 +80,53 @@ ImageView::ImageView(QWidget *parent)
     connect(m_pdfRerenderTimer, &QTimer::timeout, this, &ImageView::rerenderPdfForZoom);
 
     // Vykreslení stránky běží na UI vlákně a nejde přerušit — u větších PDF se
-    // proto počká, jestli uživatel nelistuje dál. Jiný obsah PDF uvolní, takže
-    // opožděný časovač nic neudělá.
+    // proto počká, jestli uživatel nelistuje dál, a soubor se čte na pozadí.
     m_pdfFirstRenderTimer = new QTimer(this);
     m_pdfFirstRenderTimer->setSingleShot(true);
     m_pdfFirstRenderTimer->setInterval(250);
-    connect(m_pdfFirstRenderTimer, &QTimer::timeout, this, [this] {
-        if (isPdfLoaded() && !m_hasContent) {
-            renderPdfPage(m_currentPdfPage);
-        }
-    });
+    connect(m_pdfFirstRenderTimer, &QTimer::timeout, this, &ImageView::readPendingPdf);
 
     fitToWindow();
 }
 
-ImageView::~ImageView() = default;
+ImageView::~ImageView()
+{
+    cancelPendingLoad();
+    // Animace čte z členu m_movieData — musí zaniknout dřív než on.
+    stopAnimation();
+}
+
+void ImageView::cancelPendingLoad()
+{
+    if (m_readCancel) {
+        *m_readCancel = true;
+        m_readCancel.reset();
+    }
+    m_pendingPdf.clear();
+    m_pdfFirstRenderTimer->stop();
+}
+
+void ImageView::readInBackground(const QString &path,
+                                 std::function<void(const std::optional<QByteArray> &)> done)
+{
+    const CancelFlag cancel = makeCancelFlag();
+    m_readCancel = cancel;
+    auto *watcher = new QFutureWatcher<std::optional<QByteArray>>(this);
+    connect(watcher, &QFutureWatcher<std::optional<QByteArray>>::finished, this,
+            [watcher, cancel, done = std::move(done)] {
+        watcher->deleteLater();
+        if (!*cancel) {
+            done(watcher->result());
+        }
+    });
+    watcher->setFuture(QtConcurrent::run([path, cancel] {
+        return readUnlessCancelled(path, kMaxBufferedBytes + 1, *cancel);
+    }));
+}
 
 void ImageView::clearImage()
 {
+    cancelPendingLoad();
     stopAnimation();
     if (m_cropMode) { exitCropMode(); }
     m_hasCrop = false;
@@ -130,6 +169,7 @@ bool ImageView::setImage(const QImage &image)
         return false;
     }
 
+    cancelPendingLoad();
     // Uvolnit případné PDF/GIF — jinak by PageDown/zoom re-render dál pracoval
     // se stránkami dokumentu nebo by pod statickým obrázkem běžela animace.
     stopAnimation();
@@ -142,6 +182,28 @@ bool ImageView::setImage(const QImage &image)
 
 bool ImageView::loadAnimation(const QString &path)
 {
+    cancelPendingLoad();
+    QFile file(path);
+    const bool readable = file.size() <= kMaxBufferedBytes && file.open(QIODevice::ReadOnly);
+    return playAnimation(readable ? file.readAll() : QByteArray());
+}
+
+void ImageView::requestAnimation(const QString &path)
+{
+    cancelPendingLoad();
+    readInBackground(path, [this, path](const std::optional<QByteArray> &data) {
+        const bool animated = data && data->size() <= kMaxBufferedBytes && playAnimation(*data);
+        emit animationLoaded(path, animated);
+    });
+}
+
+bool ImageView::playAnimation(const QByteArray &data)
+{
+    // Jen skutečný GIF: Qt pozná formát podle obsahu, takže přejmenované SVG by
+    // se jinak vykreslilo bez očištění (viz core/SafeImage).
+    if (!data.startsWith("GIF8")) {
+        return false;
+    }
     stopAnimation();
     // Stejně jako showImageReset: ořez z předchozího obrázku nesmí přežít (hasCrop()
     // by zůstalo true a "Kopírovat obrázek" by šlo větví pro výřez).
@@ -150,12 +212,18 @@ bool ImageView::loadAnimation(const QString &path)
     m_pdfHandler->unload();
     m_pdfRerenderTimer->stop();
 
-    // Jednosnímkový GIF je obyčejný obrázek (jde otočit a oříznout). Zjistí se
-    // z prvního snímku — imageCount() by přečetl celý soubor.
-    QImageReader probe(path);
+    m_movieData.setData(data);
+    m_movieData.open(QIODevice::ReadOnly);
+    // Jednosnímkový GIF je obyčejný obrázek (jde otočit a oříznout).
+    QImageReader probe(&m_movieData, "gif");
     const bool animated = !probe.read().isNull() && probe.canRead();
-    m_movie = new QMovie(path, QByteArray(), this);
-    if (!animated || !m_movie->isValid()) {
+    m_movieData.seek(0);
+    if (!animated) {
+        stopAnimation();
+        return false;
+    }
+    m_movie = new QMovie(&m_movieData, "gif", this);
+    if (!m_movie->isValid()) {
         stopAnimation();
         return false;
     }
@@ -187,6 +255,8 @@ void ImageView::stopAnimation()
         delete m_movie;   // má parent this; delete ho korektně odpojí
         m_movie = nullptr;
     }
+    m_movieData.close();
+    m_movieData.setData(QByteArray());
 }
 
 void ImageView::showImageReset(const QImage &image)
@@ -577,25 +647,50 @@ void ImageView::applyZoom(double factor)
 
 bool ImageView::loadPdf(const QString &path)
 {
+    if (!m_pendingPdf.isEmpty() && path == m_pendingPdf) {
+        return true;   // totéž PDF se už čte
+    }
+    cancelPendingLoad();
     stopAnimation();
-    if (!m_pdfHandler->load(path)) {
-        return false;
+    m_currentPdfPage = 0;
+    if (QFileInfo(path).size() <= kImmediatePdfBytes) {
+        if (!m_pdfHandler->load(path)) {
+            return false;
+        }
+        renderPdfPage(0);
+        return true;
     }
 
-    m_currentPdfPage = 0;
-    m_pdfFirstRenderTimer->stop();
-    if (QFileInfo(path).size() > 1024 * 1024) {
-        // Pod novým souborem nesmí zůstat obrázek toho předchozího.
-        m_pdfRerenderTimer->stop();
-        m_pixmapItem->setPixmap(createPlaceholderPixmap());
+    // Pod novým souborem nesmí zůstat obrázek toho předchozího.
+    if (m_cropMode) { exitCropMode(); }
+    m_hasCrop = false;
+    m_pdfHandler->unload();
+    m_pdfRerenderTimer->stop();
+    m_pixmapItem->setPixmap(createPlaceholderPixmap());
     m_image = {};
-        m_scene->setSceneRect(m_pixmapItem->boundingRect());
-        m_hasContent = false;
-        m_pdfFirstRenderTimer->start();
-    } else {
-        renderPdfPage(0);
-    }
+    m_scene->setSceneRect(m_pixmapItem->boundingRect());
+    m_hasContent = false;
+    m_pendingPdf = path;
+    m_pdfFirstRenderTimer->start();
     return true;
+}
+
+void ImageView::readPendingPdf()
+{
+    const QString path = m_pendingPdf;
+    if (path.isEmpty()) {
+        return;
+    }
+    readInBackground(path, [this, path](const std::optional<QByteArray> &data) {
+        m_pendingPdf.clear();
+        const bool loaded = data && (data->size() <= kMaxBufferedBytes ? m_pdfHandler->load(*data)
+                                                                       : m_pdfHandler->load(path));
+        if (loaded) {
+            renderPdfPage(0);
+        } else {
+            emit pdfLoadFailed(path);
+        }
+    });
 }
 
 void ImageView::renderPdfPage(int pageIndex)

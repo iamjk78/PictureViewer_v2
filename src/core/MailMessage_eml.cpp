@@ -124,7 +124,7 @@ QString decodeHeader(const QByteArray &value)
 QString parameter(const QByteArray &header, const QByteArray &name)
 {
     static const QRegularExpression pattern(
-        QStringLiteral(";\\s*([\\w-]+)(\\*\\d+)?(\\*)?\\s*=\\s*(\"(?:\\\\.|[^\"])*\"|[^;]*)"));
+        QStringLiteral(";\\s*([\\w-]+)(\\*\\d+)?(\\*)?\\s*=\\s*(\"(?:\\\\.|[^\"\\\\])*+\"|[^;]*)"));
     QByteArray plain;
     QByteArray extended;
     bool isExtended = false;

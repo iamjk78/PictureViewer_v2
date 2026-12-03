@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QBuffer>
 #include <QString>
 #include <QImage>
 #include <memory>
@@ -16,6 +17,8 @@ public:
 
     // Load PDF file, returns true on success
     bool load(const QString &filePath);
+    // Dokument už přečtený do paměti (soubor tak zůstane volný).
+    bool load(const QByteArray &data);
 
     // Check if a PDF is currently loaded
     bool isLoaded() const;
@@ -34,6 +37,7 @@ public:
     void unload();
 
 private:
+    QBuffer m_buffer;   // musí přežít dokument, který z něj čte
     std::unique_ptr<QPdfDocument> m_document;
 };
 

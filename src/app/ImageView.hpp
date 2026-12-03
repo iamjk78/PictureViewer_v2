@@ -1,7 +1,10 @@
 #pragma once
 
+#include "core/CancellableRead.hpp"
+#include <QBuffer>
 #include <QGraphicsView>
 #include <QImage>
+#include <functional>
 #include <memory>
 
 class QGraphicsPixmapItem;
@@ -32,8 +35,15 @@ public:
     void clearImage();
     bool loadImage(const QString &path);
     bool setImage(const QImage &image);   // zobrazí už dekódovaný obrázek (cache/worker)
+    // Větší soubory se nesmí číst na UI vlákně: GIF přes requestAnimation().
+    static constexpr qint64 kImmediateGifBytes = 256 * 1024;
     bool loadAnimation(const QString &path);   // přehraje animovaný GIF přes QMovie
+    // Přečte GIF na pozadí a ohlásí animationLoaded().
+    void requestAnimation(const QString &path);
+    // true = zobrazeno, nebo se větší soubor čte na pozadí (viz pdfLoadFailed()).
     bool loadPdf(const QString &path);
+    // Uživatel přešel jinam: ukončí čtení na pozadí a jeho výsledek zahodí.
+    void cancelPendingLoad();
     void fitToWindow();
     void resetZoom();
     void zoomIn();
@@ -68,6 +78,9 @@ public:
 
 signals:
     void pdfPageChanged(int page, int totalPages);
+    void pdfLoadFailed(const QString &path);
+    // false = není to animace (volající ji zobrazí jako obyčejný obrázek).
+    void animationLoaded(const QString &path, bool animated);
     void contextMenuRequested(const QPoint &globalPos);   // pravý klik nad pohledem
     // Procento zvětšení obrázku (100.0 = 1:1). Záporná hodnota = skrýt
     // indikátor (PDF nebo prázdný pohled — tam zoom % nedává smysl).
@@ -93,6 +106,10 @@ private:
     void applyZoom(double factor);
     void rotateBy(int degrees);
     void stopAnimation();     // zastaví a uvolní případný běžící QMovie
+    bool playAnimation(const QByteArray &data);
+    void readInBackground(const QString &path,
+                          std::function<void(const std::optional<QByteArray> &)> done);
+    void readPendingPdf();
     void emitZoomChanged();   // odešle aktuální zoom % (nebo -1 pro skrytí)
     // Automatické počáteční přizpůsobení podle m_shrinkToFitEnabled/m_zoomToFitEnabled
     // (na rozdíl od fitToWindow(), které vždy vynutí plné přizpůsobení oběma směry).
@@ -128,7 +145,10 @@ private:
     std::unique_ptr<PdfHandler> m_pdfHandler;
     int m_currentPdfPage;
     QTimer *m_pdfRerenderTimer = nullptr;
-    QTimer *m_pdfFirstRenderTimer = nullptr;   // odložené první vykreslení velkého PDF
+    QTimer *m_pdfFirstRenderTimer = nullptr;   // odložené čtení velkého PDF
+    QString m_pendingPdf;        // velké PDF, které se teprve čte
+    CancelFlag m_readCancel;     // k běžícímu čtení na pozadí
+    QBuffer m_movieData;         // animace se přehrává z paměti
     QMovie *m_movie = nullptr;   // aktivní animovaný GIF (jinak nullptr)
 };
 

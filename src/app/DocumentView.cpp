@@ -93,7 +93,7 @@ QString mailHtml(const mail::MailMessage &message)
                                  "a nelze ho zobrazit.</i></p>");
     } else {
         html += QStringLiteral("<div style=\"white-space:pre-wrap\">%1</div>")
-                    .arg(message.plainBody.toHtmlEscaped());
+                    .arg(textdoc::wrapLongLines(message.plainBody).toHtmlEscaped());
     }
     return html;
 }
@@ -186,6 +186,7 @@ DocumentView::DocumentView(QWidget *parent)
             return;
         }
         // Čtení ze sítě a rozbor velké zprávy nesmí držet okno.
+        m_readCancel = makeCancelFlag();
         auto *watcher = new QFutureWatcher<Content>(this);
         connect(watcher, &QFutureWatcher<Content>::finished, this,
                 [this, watcher, path, token = m_token] {
@@ -195,7 +196,8 @@ DocumentView::DocumentView(QWidget *parent)
                 showMessage(tr("<p>Soubor se nepodařilo otevřít.</p>"));
             }
         });
-        watcher->setFuture(QtConcurrent::run([path] { return read(path); }));
+        watcher->setFuture(QtConcurrent::run(
+            [path, cancel = m_readCancel] { return read(path, *cancel); }));
     });
 }
 
@@ -226,11 +228,12 @@ bool DocumentView::loadFile(const QString &path)
 
 bool DocumentView::render(const QString &path)
 {
-    return present(path, read(path));
+    const std::atomic<bool> never{false};
+    return present(path, read(path, never));
 }
 
 // static — běží i na pracovním vlákně, na widgety nesahá.
-DocumentView::Content DocumentView::read(const QString &path)
+DocumentView::Content DocumentView::read(const QString &path, const std::atomic<bool> &cancelled)
 {
     Content content;
     QFile file(path);
@@ -246,9 +249,16 @@ DocumentView::Content DocumentView::read(const QString &path)
         return content;
     }
     const bool isHtml = suffix == QLatin1String("htm") || suffix == QLatin1String("html");
-    content.data = file.read(isMail ? kMaxMailBytes : isHtml ? kMaxHtmlBytes : kMaxTextBytes);
-    content.truncated = file.size() > content.data.size();
+    const qint64 size = file.size();
     file.close();
+    std::optional<QByteArray> data = readUnlessCancelled(
+        path, isMail ? kMaxMailBytes : isHtml ? kMaxHtmlBytes : kMaxTextBytes, cancelled);
+    if (!data) {
+        content.ok = false;
+        return content;
+    }
+    content.data = std::move(*data);
+    content.truncated = size > content.data.size();
 
     if (isMail) {
         const std::optional<mail::MailMessage> message = suffix == QLatin1String("msg")
@@ -330,11 +340,12 @@ bool DocumentView::present(const QString &path, const Content &content)
             text.truncate(kMaxMarkdownChars);
             text += QLatin1String("\n\n") + notice;
         }
-        m_text->setMarkdown(textdoc::limitTableNesting(text, kMaxTableDepth));
+        m_text->setMarkdown(
+            textdoc::limitTableNesting(textdoc::wrapLongLines(text), kMaxTableDepth));
     } else if (isHtml) {
         m_text->setHtml(preparedHtml(text));
     } else {
-        m_text->setPlainText(text);
+        m_text->setPlainText(textdoc::wrapLongLines(text));
     }
     return true;
 }
@@ -368,16 +379,31 @@ void DocumentView::showWebPage(const QString &path)
         });
     }
 
-    QByteArray utf8;
-    QFile file(path);
-    if (file.size() <= kMaxHtmlBytes && file.open(QIODevice::ReadOnly)) {
-        const QByteArray data = file.readAll();
-        if (!textdoc::declaresCharset(data)) {
-            utf8 = textdoc::decodeText(data).toUtf8();
-        }
-    }
     setCurrentWidget(m_web);
-    m_web->setFile(path, utf8);
+    // WebKit by soubor bez uvedeného kódování četl špatně — dostane UTF-8 kopii.
+    auto toUtf8 = [](const std::optional<QByteArray> &data) {
+        return data && !textdoc::declaresCharset(*data) ? textdoc::decodeText(*data).toUtf8()
+                                                        : QByteArray();
+    };
+    const qint64 size = QFileInfo(path).size();
+    m_readCancel = makeCancelFlag();
+    if (size > kMaxHtmlBytes) {
+        m_web->setFile(path, {});
+    } else if (size <= kImmediateBytes) {
+        m_web->setFile(path, toUtf8(readUnlessCancelled(path, size, *m_readCancel)));
+    } else {
+        auto *watcher = new QFutureWatcher<QByteArray>(this);
+        connect(watcher, &QFutureWatcher<QByteArray>::finished, this,
+                [this, watcher, path, token = m_token] {
+            watcher->deleteLater();
+            if (token == m_token) {
+                m_web->setFile(path, watcher->result());
+            }
+        });
+        watcher->setFuture(QtConcurrent::run([path, size, toUtf8, cancel = m_readCancel] {
+            return toUtf8(readUnlessCancelled(path, size, *cancel));
+        }));
+    }
 }
 #endif
 
@@ -398,6 +424,9 @@ void DocumentView::showPrompt(const QString &html, const QString &buttonText)
 void DocumentView::clear()
 {
     ++m_token;
+    if (m_readCancel) {
+        *m_readCancel = true;
+    }
     m_delay->stop();
     m_pendingPath.clear();
 #ifdef Q_OS_MACOS

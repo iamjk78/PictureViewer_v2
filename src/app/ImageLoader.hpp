@@ -69,8 +69,10 @@ public:
         return entry != nullptr ? entry->stamp : QString();
     }
 
-    // Zastaví doručování výsledků; běžící dekódování doběhne naprázdno.
+    // Zastaví doručování výsledků a ukončí čtení běžících dekódování.
     void shutdown();
+    // Počká nejvýš ms; false = dekódování visí (typicky čtení ze sítě).
+    bool waitForDone(int ms);
 
     // Otisk souboru: cesta + mtime + velikost (stat). Veřejné kvůli testům.
     static QString cacheKey(const QString &path);

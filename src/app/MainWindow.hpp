@@ -533,6 +533,9 @@ private:
     // false (a hlášení) = soubor se od zobrazení na disku změnil.
     bool stillSameFile(const QString &path);
     // Opustí rozpracované načítání dokumentu, obrázku, stahování i převod.
+    // Výsledky čtení na pozadí z ImageView.
+    void onAnimationLoaded(const QString &path, bool animated);
+    void onPdfLoadFailed(const QString &path);
     void cancelContentLoading();
 
     // ── Stav zobrazeného obsahu → stav akcí ──────────────────────────────────

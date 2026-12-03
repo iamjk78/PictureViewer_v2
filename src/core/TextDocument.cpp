@@ -246,6 +246,69 @@ QString indentJson(const QString &json, qsizetype maxLength)
     return result;
 }
 
+namespace {
+
+// <td colspan=60000> donutí Qt založit tolik sloupců. Prochází se celý text
+// (ne jen rozpoznané značky), aby omezení nešlo obejít poškozeným zápisem.
+QString limitCellSpans(const QString &html)
+{
+    constexpr int kMaxSpan = 50;
+    constexpr int kMaxTotalSpan = 2000;
+    static const QRegularExpression span(
+        QStringLiteral("(?:col|row)span\\s*+=\\s*+(\"[^\"]*+\"|'[^']*+'|[^\\s>]*+)"),
+        QRegularExpression::CaseInsensitiveOption);
+    QString result;
+    qsizetype copied = 0;
+    int total = 0;
+    for (auto it = span.globalMatch(html); it.hasNext();) {
+        const QRegularExpressionMatch match = it.next();
+        QString value = match.captured(1);
+        value.remove(u'"').remove(u'\'');
+        bool ok = false;
+        const int number = value.trimmed().toInt(&ok);
+        if (ok && number >= 0 && number <= 1) {
+            continue;
+        }
+        if (ok && number > 1 && number <= kMaxSpan && total + number <= kMaxTotalSpan) {
+            total += number;
+            continue;
+        }
+        result += QStringView(html).mid(copied, match.capturedStart() - copied);
+        copied = match.capturedEnd();
+    }
+    result += QStringView(html).mid(copied);
+    return result;
+}
+
+} // namespace
+
+QString wrapLongLines(const QString &text, qsizetype maxLength)
+{
+    QString result;
+    result.reserve(text.size() + text.size() / maxLength + 1);
+    qsizetype start = 0;
+    while (start < text.size()) {
+        qsizetype end = text.indexOf(u'\n', start);
+        end = end < 0 ? text.size() : end + 1;
+        while (end - start > maxLength) {
+            // Přednostně za mezerou, ať se nedělí slova.
+            qsizetype cut = text.lastIndexOf(u' ', start + maxLength - 1) + 1;
+            if (cut <= start + maxLength / 2) {
+                cut = start + maxLength;
+                if (text.at(cut - 1).isHighSurrogate()) {
+                    --cut;
+                }
+            }
+            result += QStringView(text).mid(start, cut - start);
+            result += u'\n';
+            start = cut;
+        }
+        result += QStringView(text).mid(start, end - start);
+        start = end;
+    }
+    return result;
+}
+
 QString limitTableNesting(const QString &html, int maxDepth)
 {
     // Komentáře pryč a atributy v uvozovkách číst celé — falešné </table> v nich
@@ -256,6 +319,7 @@ QString limitTableNesting(const QString &html, int maxDepth)
         "<(/?)([a-zA-Z][a-zA-Z0-9]*+)(?:\"[^\"]*+\"|'[^']*+'|[^'\"<>]++)*+>"));
     QString input = html;
     input.remove(comment);
+    input = limitCellSpans(input);
 
     QString result;
     result.reserve(input.size());

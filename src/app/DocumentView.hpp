@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/CancellableRead.hpp"
 #include <QStackedWidget>
 #include <QTextBrowser>
 
@@ -81,7 +82,7 @@ private:
         QByteArray data;
         QString mailBody;
     };
-    static Content read(const QString &path);
+    static Content read(const QString &path, const std::atomic<bool> &cancelled);
     bool present(const QString &path, const Content &content);
     bool render(const QString &path);
 #ifdef Q_OS_MACOS
@@ -100,6 +101,7 @@ private:
 #endif
     QTimer *m_delay;
     QString m_pendingPath;
+    CancelFlag m_readCancel;   // ukončí čtení opuštěného souboru
     int m_token = 0;   // zahazuje výsledek čtení opuštěného souboru
 };
 

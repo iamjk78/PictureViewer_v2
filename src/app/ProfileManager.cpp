@@ -284,6 +284,13 @@ bool ProfileManager::renameProfile(const QString &oldName, const QString &newNam
         m_lastError = QStringLiteral("Neplatný název profilu.");
         return false;
     }
+    // Kolize vzniklá ve starší verzi: přejmenování složky by vzalo data i
+    // druhému profilu.
+    if (sharesDirectory(oldName, oldName)) {
+        m_lastError = QStringLiteral("Profil sdílí složku s jiným profilem lišícím se jen "
+                                     "velikostí písmen, přejmenovat ho nelze.");
+        return false;
+    }
     if (sharesDirectory(newName, oldName)) {
         m_lastError = QStringLiteral("Profil s tímto názvem již existuje.");
         return false;

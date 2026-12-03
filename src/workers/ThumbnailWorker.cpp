@@ -266,15 +266,18 @@ QImage textThumbnail(const QString &path, const QString &suffix)
         return {};
     }
     const bool isMail = isMailFile(suffix);
-    if (isMail && file.size() > 30 * 1024 * 1024) {
+    // Miniatura nestojí za čtení velké zprávy: z EML stačí začátek, MSG se musí
+    // číst celé, takže větší dostane jen ikonu.
+    const bool isMsg = suffix.compare(QLatin1String(".msg"), Qt::CaseInsensitive) == 0;
+    if (isMsg && file.size() > 2 * 1024 * 1024) {
         return {};
     }
     const bool isHtml = suffix.startsWith(QLatin1String(".htm"), Qt::CaseInsensitive);
-    const QByteArray data = isMail ? file.readAll() : file.read(isHtml ? 512 * 1024 : 4096);
+    const QByteArray data = isMsg ? file.readAll()
+                                  : file.read(isMail ? 64 * 1024 : isHtml ? 512 * 1024 : 4096);
     QString text;
     if (isMail) {
-        const auto message = suffix.compare(QLatin1String(".msg"), Qt::CaseInsensitive) == 0
-                                 ? mail::parseMsg(data) : mail::parseEml(data);
+        const auto message = isMsg ? mail::parseMsg(data) : mail::parseEml(data);
         if (!message) {
             return {};
         }
@@ -285,7 +288,8 @@ QImage textThumbnail(const QString &path, const QString &suffix)
     }
     if (isHtml) {
         OfflineDocument document;
-        document.setHtml(textdoc::stripScriptsAndStyles(text).left(20000));
+        document.setHtml(textdoc::limitTableNesting(
+            textdoc::stripScriptsAndStyles(text).left(20000), 8));
         text = document.toPlainText().trimmed();
     }
 

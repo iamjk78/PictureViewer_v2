@@ -25,14 +25,21 @@ public:
     {
     }
 
+    // Některé čtení bylo odmítnuto — dekodér JPEG/TIFF pak přesto vrátí obrázek,
+    // jen useknutý, takže se výsledek nesmí použít.
+    bool refused() const { return m_refused; }
+
 protected:
     qint64 readData(char *data, qint64 maxSize) override
     {
-        return *m_cancelled ? -1 : QFile::readData(data, maxSize);
+        // Lepivé: po jednom odmítnutí už nic, i kdyby byl soubor znovu vyžádán.
+        m_refused = m_refused || *m_cancelled;
+        return m_refused ? -1 : QFile::readData(data, maxSize);
     }
 
 private:
     std::shared_ptr<std::atomic<bool>> m_cancelled;
+    bool m_refused = false;
 };
 
 } // namespace
@@ -136,6 +143,12 @@ void ImageLoader::startPendingPrefetch()
 void ImageLoader::shutdown()
 {
     m_shuttingDown = true;
+    skipPending();
+}
+
+bool ImageLoader::waitForDone(int ms)
+{
+    return m_pool.waitForDone(ms);
 }
 
 void ImageLoader::validateAsync(const QString &path, const QString &stamp)
@@ -238,7 +251,7 @@ void ImageLoader::startDecode(const QString &path)
             reader.setAutoTransform(true);   // EXIF orientace
             result.image = reader.read();
         }
-        if (*skip && result.image.isNull()) {
+        if (file.refused() || (*skip && result.image.isNull())) {
             result.skipped = true;
             return result;
         }
