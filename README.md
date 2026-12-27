@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/iamjk78/PictureViewer_v2/actions/workflows/ci.yml/badge.svg)](https://github.com/iamjk78/PictureViewer_v2/actions/workflows/ci.yml)
 
-A fast, no-nonsense image and PDF viewer written in C++20 / Qt6 for **macOS** and
+A fast, no-nonsense image, video and document viewer written in C++20 / Qt6 for **macOS** and
 **Windows**. Current version **0.36**.
 
 > **Note on language:** the application's user interface and built-in help are in
@@ -13,7 +13,7 @@ A fast, no-nonsense image and PDF viewer written in C++20 / Qt6 for **macOS** an
 
 ## Features
 
-- Browse images in a folder — JPG, PNG, GIF, BMP, WEBP, TIFF, SVG and other formats
+- Browse files in a folder — JPG, PNG, GIF, BMP, WEBP, TIFF, SVG and other formats
   provided by the installed Qt image plugins; HEIC and HEIF only where the platform
   provides them
 - **Animated GIFs** played through QMovie
@@ -29,7 +29,7 @@ A fast, no-nonsense image and PDF viewer written in C++20 / Qt6 for **macOS** an
 - **Cloud-only files** (OneDrive, iCloud) are downloaded in the background once you stop
   on them and then shown; their thumbnails show a cloud instead of triggering downloads
 - View PDF documents with page navigation; a dedicated **PDF toolbar** with
-  ◀/▶ buttons, a page indicator, jump-to-page and page-to-JPEG capture
+  ◀/▶ buttons, a page indicator, jump-to-page and capture of a page as an image
 - Zoom and pan, plus a **zoom indicator** in the status bar
 - **Shrink / enlarge to window** — two toggles in the status bar decide how an
   image is displayed when loaded; with both off everything is shown at its
@@ -46,20 +46,28 @@ A fast, no-nonsense image and PDF viewer written in C++20 / Qt6 for **macOS** an
   overlay
 - **Resizable thumbnail panel** — drag its right edge; thumbnails scale
   automatically and the width is remembered between runs
-- **Save / Save as** — store an edited image (crop, rotation) as JPEG; Save
-  offers overwriting the original or renaming, Save as opens a dialog for the
-  name and target folder; a screen capture gets a suggested name based on
-  capture time, and a name clash offers overwrite or rename in place
-- **Restore last file** — moves files sent to the Delete folder back where they
-  came from (LIFO — most recent first)
+- **Save / Save as** — after a crop or rotation, Save asks how to store the edited
+  image: as a new file by default, overwriting the original as the second choice.
+  Save as offers a name, a format (the original one preselected) and a target folder
+  (the original's or a favourite); for video it stores an unchanged copy; a screen
+  capture is offered as PNG with a name based on the capture time, and a name clash
+  offers overwrite or rename. Saved images carry no EXIF data. The app asks before
+  discarding unsaved edits
+- **Undo** — `Ctrl+Z` / `⌘Z` takes back the latest moves one by one, whether they
+  went to a custom folder or to the Delete folder; the restore button brings back
+  files from the Delete folder
+- **Menus** — every action is also in the menus; whatever does not fit on a toolbar
+  in a narrow window is under the » button
 - **Reload folder** (F5) — rescans the folder and picks up added/removed files
 - **Sorting** — dropdown in the toolbar (name / date / size, ascending/descending)
 - **Drag & drop** a folder or file onto the window
 - **Context menu** — reveal in Finder, copy image / path
 - Slideshow with a selectable interval (1, 2, 3, 5, 10, 20 or 30 s) via a
   toolbar dropdown
-- Deleting and renaming files; on volumes without trash support (typically SMB
-  network shares) the app offers permanent deletion with an explicit confirmation
+- Deleting and renaming files. Deleting is disabled by default and is enabled in
+  the Settings menu (to the trash, or to a Delete folder); on volumes without trash
+  support (typically SMB network shares) the app offers permanent deletion with an
+  explicit confirmation
 - **Image labels** — up to 5 colour labels per image; filter the folder by them;
   rename, recolour or delete a label from the right-click menu
 - **Favourite folders** — a toolbar of colour buttons for quick switching;
@@ -69,8 +77,9 @@ A fast, no-nonsense image and PDF viewer written in C++20 / Qt6 for **macOS** an
   (Ctrl/Shift+click); never overwrites on a name clash; moves can be undone
   (LIFO); buttons are per-profile
 - **Companion files (image/video)** — optional, per-profile: moving or deleting a
-  file also moves/deletes other images and videos sharing its base name in the
-  same folder (e.g. `123.jpg` + `123.mp4`); PDFs are never paired; with several
+  file also moves/deletes its counterpart with the same base name in the same
+  folder – the video for an image and vice versa (e.g. `123.jpg` + `123.mp4`); PDFs
+  and documents are never paired; with several
   matches a dialog offers all / active only / cancel; undo restores the whole
   group at once
 - **Folder navigation** — four buttons for moving around the directory tree:
@@ -86,7 +95,7 @@ A fast, no-nonsense image and PDF viewer written in C++20 / Qt6 for **macOS** an
   the active profile has it
 - 5 switchable UI layouts (Classic, Filmstrip, Immersive, Gallery, Pro)
 - Asynchronous image loading with a RAM cache plus a disk thumbnail cache
-  (auto-pruned)
+  (at most 1 GB, least recently used thumbnails removed first)
 - **Thumbnails on demand** — only the visible ones (plus half a screen around
   them) are generated, so opening a folder with thousands of files on slow or
   network storage doesn't read them all at once. After a moment of idle time the
@@ -116,7 +125,7 @@ A fast, no-nonsense image and PDF viewer written in C++20 / Qt6 for **macOS** an
 - **Batch operations show progress** — deleting or moving many files at once
   shows a progress dialog with Cancel, and warns if the folder is still loading
 - **Inline video player** (Qt Multimedia, FFmpeg backend supplied with Qt) — played
-  in the app window; supported extensions: `.mp4`, `.mkv`, `.avi`, `.mov`, `.ts`,
+  in the app window on both macOS and Windows, AV1 included; supported extensions: `.mp4`, `.mkv`, `.avi`, `.mov`, `.ts`,
   `.mpg`, `.mpeg`, `.webm`, `.wmv`, `.m4v`, `.flv`, `.f4v`, `.m2ts`, `.mts`, `.3gp`,
   `.3g2`, `.divx`, `.asf`; loops until stopped; zoom (+/-), mouse pan, fullscreen,
   arrow-key seeking, volume, buffering overlay; metadata (size, resolution,
@@ -125,7 +134,7 @@ A fast, no-nonsense image and PDF viewer written in C++20 / Qt6 for **macOS** an
   (also quietly after startup). On Windows the app downloads the installer, verifies
   its SHA256 and installs it; on macOS it only opens the release page, where you
   download the new .dmg yourself
-- **Window geometry is remembered** — restores position and size; falls back to
+- **Window geometry is remembered** — each profile restores its own position and size; falls back to
   the default size when the screen resolution differs
 - **Consistent toolbar look** — custom colour icons, uniform button size, no
   borders or separator lines; the PDF toolbar always sits below the others
@@ -214,24 +223,27 @@ C:\Qt\6.12.1\msvc2022_64\bin\windeployqt.exe --release --no-translations build\R
 
 | Key | Action |
 |---|---|
-| `←` / `→` | Previous / next image; seek ±10 % (in video) |
+| `←` / `→` | Previous / next file; seek ±10 % (in video) |
 | `Shift+←` / `Shift+→` | Previous / next file (in video) |
-| `↑` / `↓` | First / last image; restart / stop (in video) |
+| `↑` / `↓` | First / last file; restart / stop (in video) |
 | `PageUp` / `PageDown` | Previous / next PDF page |
 | `S` | Start / stop slideshow |
 | `F` | Fullscreen |
-| `D` / `Delete` | Delete or move to the Delete folder |
+| `D` / `Delete` (also `⌫` on Mac) | Delete or move to the Delete folder (if enabled) |
+| `Ctrl+S` / `Ctrl+Shift+S` (`⌘S` / `⌘⇧S`) | Save / Save as |
+| `Ctrl+Z` (`⌘Z`) | Undo the last move |
+| `Ctrl+A` (`⌘A`) | Select all thumbnails |
 | `R` | Rename file |
 | `F5` | Reload folder |
 | `[` / `L` , `]` | Rotate left / right |
 | `G` | Play video |
 | `Space` | Play / pause (in video) |
-| `+` / `-` | Zoom (images and video) |
-| `0` / `Space` | Original size / fit to window |
+| `+` / `-`, `Ctrl` (`⌘`) `+` / `-` | Zoom (images and video) |
+| `0` / `Space` / `Ctrl+0` (`⌘0`) | Original size |
 | `Ctrl+O` (`⌘O` on macOS) | Open file |
 | `Ctrl+Shift+O` (`⌘⇧O` on macOS) | Open folder |
-| `Ctrl+T` (`⌘T` on macOS) | Show / hide side panels |
-| `Esc` | Cancel crop / leave fullscreen / cancel folder loading, otherwise close |
+| `Ctrl+T` (`⌘T` on macOS) | Show / hide the thumbnail panel |
+| `Esc` | Cancel crop / leave fullscreen / cancel folder loading, otherwise close (asks if there are unsaved edits) |
 
 Right-clicking an image opens a context menu (reveal in Finder, copy image /
 path). Folders and files can also be dropped onto the window.
