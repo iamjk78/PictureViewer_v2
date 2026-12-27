@@ -87,6 +87,11 @@ jobs:
       - name: Test
         run: ctest --test-dir build --build-config Release --parallel 2 --output-on-failure
 
+      - name: Show failing tests
+        if: failure()
+        shell: pwsh
+        run: scripts\show-failing-tests.ps1
+
       # České překlady Qt jsou vložené v .exe (:/i18n), proto --no-translations.
       # Běhové knihovny MSVC se kopírují níže, instalátor vc_redist není potřeba.
       - name: Package
