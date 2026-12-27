@@ -650,7 +650,14 @@ void MainWindow::loadFolder(const QString &requestedFolder)
         m_videoThumbnailWorker->setFileStamps(m_fileStamps);
     }
 
-    auto *worker = new FolderScanWorker(m_settingsManager.get(), folderPath, m_scanGeneration,
+    FolderScanOptions options;
+    options.includePdf = m_settingsManager->enablePdfProcessing();
+    options.documentExtensions = m_settingsManager->enabledDocumentExtensions();
+    options.includeImages = m_settingsManager->enableImages();
+    options.includeVideos = m_settingsManager->enableVideos();
+    options.sortKey = static_cast<SortKey>(m_settingsManager->sortKey());
+    options.ascending = m_settingsManager->sortAscending();
+    auto *worker = new FolderScanWorker(std::move(options), folderPath, m_scanGeneration,
                                         m_fileStamps, nullptr);
     connect(worker, &FolderScanWorker::scanProgress, this, &MainWindow::onScanProgress);
     connect(worker, &FolderScanWorker::scanComplete, this, &MainWindow::onScanComplete);

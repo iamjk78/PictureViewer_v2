@@ -1,7 +1,7 @@
 #include "workers/FolderScanWorker.hpp"
 
-#include "app/SettingsManager.hpp"
 #include "core/DiagLog.hpp"
+#include "core/FolderNavigator.hpp"
 #include "core/ImageCatalog.hpp"
 
 #include <QElapsedTimer>
@@ -11,26 +11,16 @@
 
 namespace pictureviewer {
 
-FolderScanWorker::FolderScanWorker(const SettingsManager *settings, QString folderPath, int generation,
+FolderScanWorker::FolderScanWorker(FolderScanOptions options, QString folderPath, int generation,
                                    QSharedPointer<FileStampIndex> stamps, QObject *parent)
     : QObject(parent)
+    , m_options(std::move(options))
     , m_folderPath(std::move(folderPath))
     , m_stamps(std::move(stamps))
     , m_generation(generation)
     , m_cancelled(false)
 {
     setAutoDelete(false);
-
-    // Zkopírovat hodnoty hned teď, na hlavním vlákně — settings je tu zaručeně
-    // platný. run() pak běží čistě nad vlastními členy.
-    if (settings != nullptr) {
-        m_includePdf    = settings->enablePdfProcessing();
-        m_documentExtensions = settings->enabledDocumentExtensions();
-        m_includeImages = settings->enableImages();
-        m_includeVideos = settings->enableVideos();
-        m_sortKey       = static_cast<SortKey>(settings->sortKey());
-        m_ascending     = settings->sortAscending();
-    }
 }
 
 namespace {
@@ -58,38 +48,32 @@ void FolderScanWorker::run()
     scanTimer.start();
     int batches = 0;
     try {
-        ImageCatalog catalog(m_documentExtensions);
-        QStringList paths;
-        if (m_sortKey == SortKey::Name) {
-            // Řazení podle jména nepotřebuje stat() souborů, takže se výpis
-            // dá ukazovat postupně (na pomalém úložišti trvá minuty).
-            paths = catalog.loadFolderStreaming(
-                m_folderPath, m_includePdf, m_ascending, m_includeImages, m_includeVideos,
-                [this] { return m_cancelled.load(); },
-                [this, &batches, &scanTimer](const QStringList &batch) {
-                    if (m_cancelled.load()) {
-                        return;
-                    }
-                    if (++batches == 1) {
-                        diag::log(QStringLiteral("sken: první dávka %1 souborů po %2 ms")
-                                      .arg(batch.size()).arg(scanTimer.elapsed()));
-                    }
-                    emit scanProgress(m_generation, batch);
-                    if (g_streamDelayMs > 0) {
-                        QThread::msleep(static_cast<unsigned long>(g_streamDelayMs.load()));
-                    }
-                },
-                500, 300, m_stamps.data());
-        } else {
-            paths = catalog.loadFolder(
-                m_folderPath, m_includePdf, m_sortKey, m_ascending,
-                m_includeImages, m_includeVideos, m_stamps.data(),
-                [this] { return m_cancelled.load(); });
-        }
+        QStringList subfolders;
+        // Výpis se ukazuje postupně (na pomalém úložišti trvá minuty).
+        const QStringList paths = ImageCatalog(m_options.documentExtensions).loadFolderStreaming(
+            m_folderPath, m_options.includePdf, m_options.ascending,
+            m_options.includeImages, m_options.includeVideos,
+            [this] { return m_cancelled.load(); },
+            [this, &batches, &scanTimer](const QStringList &batch) {
+                if (m_cancelled.load()) {
+                    return;
+                }
+                if (++batches == 1) {
+                    diag::log(QStringLiteral("sken: první dávka %1 souborů po %2 ms")
+                                  .arg(batch.size()).arg(scanTimer.elapsed()));
+                }
+                emit scanProgress(m_generation, batch);
+                if (g_streamDelayMs > 0) {
+                    QThread::msleep(static_cast<unsigned long>(g_streamDelayMs.load()));
+                }
+            },
+            500, 300, m_stamps.data(), m_options.sortKey, &subfolders);
         diag::log(QStringLiteral("sken: %1 %2 souborů, %3 dávek, celkem %4 ms")
                       .arg(m_cancelled.load() ? QStringLiteral("ZRUŠEN po") : QStringLiteral("hotovo,"))
                       .arg(paths.size()).arg(batches).arg(scanTimer.elapsed()));
         if (!m_cancelled.load()) {
+            emit subfoldersFound(m_generation,
+                                 FolderNavigator::sortedSubfolderNames(std::move(subfolders)));
             emit scanComplete(m_generation, paths);
         }
     } catch (const std::exception &exception) {
