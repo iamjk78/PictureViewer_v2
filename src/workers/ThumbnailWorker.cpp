@@ -1,5 +1,6 @@
 #include "workers/ThumbnailWorker.hpp"
 
+#include "app/ThumbnailCacheManager.hpp"
 #include "core/DiagLog.hpp"
 #include "core/ExifThumbnail.hpp"
 #include "core/ImageSaveFormat.hpp"
@@ -10,7 +11,6 @@
 #include "core/TextDocument.hpp"
 
 #include "core/SafeImage.hpp"
-#include <QCryptographicHash>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -168,9 +168,6 @@ QImage cloudThumbnail(const QString &suffix)
 
 } // namespace
 
-// Cesta cache souboru: <dir>/ab/<sha1>.thumb
-// Klíč obsahuje mtime a velikost — změna souboru = jiný klíč, stará položka
-// přirozeně přestane dostávat hity. Dvě úrovně adresářů kvůli velkým složkám.
 QString ThumbnailWorker::cacheFilePath(const QString &path) const
 {
     // Otisk souboru z výpisu složky; bez něj stat() (přes síť desetiny sekundy).
@@ -178,14 +175,7 @@ QString ThumbnailWorker::cacheFilePath(const QString &path) const
     timer.start();
     const FileStamp stamp = FileStampIndex::resolve(m_stamps, path);
     diag::thumb().keyNs += timer.nsecsElapsed();
-    const QString keySource = path + QLatin1Char('|')
-        + QString::number(stamp.mtimeSecs) + QLatin1Char('|')
-        + QString::number(stamp.size) + QLatin1Char('|')
-        + QString::number(ThumbnailSize);
-    const QString hash = QString::fromLatin1(
-        QCryptographicHash::hash(keySource.toUtf8(), QCryptographicHash::Sha1).toHex());
-    return m_diskCacheDir + QLatin1Char('/') + hash.left(2) + QLatin1Char('/')
-         + hash + QStringLiteral(".thumb");
+    return ThumbnailCacheManager::cacheFilePath(m_diskCacheDir, path, stamp, /*video=*/false);
 }
 
 std::optional<QImage> ThumbnailWorker::loadThumbnail(const QString &path) const
@@ -199,6 +189,7 @@ std::optional<QImage> ThumbnailWorker::loadThumbnail(const QString &path) const
         diag::thumb().cacheReadNs += readTimer.nsecsElapsed();
         if (!cached.isNull()) {
             ++diag::thumb().hit;
+            ThumbnailCacheManager::noteCacheHit(cacheFile);
             return cached;
         }
     }
@@ -225,7 +216,9 @@ std::optional<QImage> ThumbnailWorker::loadThumbnail(const QString &path) const
     if (!cacheFile.isEmpty() && !thumbnail.isNull()) {
         QDir().mkpath(QFileInfo(cacheFile).absolutePath());
         // JPEG pro fotky (10–20 kB), PNG jen při průhlednosti
-        saveImageAtomically(thumbnail, cacheFile, thumbnail.hasAlphaChannel() ? "PNG" : "JPG", 90);
+        if (saveImageAtomically(thumbnail, cacheFile, thumbnail.hasAlphaChannel() ? "PNG" : "JPG", 90)) {
+            ThumbnailCacheManager::noteCacheWrite(m_diskCacheDir, cacheFile);
+        }
     }
 
     return thumbnail;
@@ -237,7 +230,11 @@ bool ThumbnailWorker::warmOne(const QString &path) const
         return false;   // nemá se kam ukládat — zahřívání by nemělo smysl
     }
     const QString cacheFile = cacheFilePath(path);
-    if (QFile::exists(cacheFile) || isCloudOnly(path)) {
+    if (QFile::exists(cacheFile)) {
+        ThumbnailCacheManager::noteCacheHit(cacheFile);
+        return false;
+    }
+    if (isCloudOnly(path)) {
         return false;
     }
     QElapsedTimer generateTimer;
@@ -250,7 +247,9 @@ bool ThumbnailWorker::warmOne(const QString &path) const
     }
     ++diag::thumb().generated;
     QDir().mkpath(QFileInfo(cacheFile).absolutePath());
-    saveImageAtomically(thumbnail, cacheFile, thumbnail.hasAlphaChannel() ? "PNG" : "JPG", 90);
+    if (saveImageAtomically(thumbnail, cacheFile, thumbnail.hasAlphaChannel() ? "PNG" : "JPG", 90)) {
+        ThumbnailCacheManager::noteCacheWrite(m_diskCacheDir, cacheFile);
+    }
     return true;
 }
 

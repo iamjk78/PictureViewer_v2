@@ -1,10 +1,11 @@
 #include "workers/VideoThumbnailWorker.hpp"
 
+#include "app/ThumbnailCacheManager.hpp"
+#include "core/CancellableRead.hpp"
 #include "core/DiagLog.hpp"
 #include "core/ImageSaveFormat.hpp"
 
 #include "core/CloudFile.hpp"
-#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -241,7 +242,7 @@ void VideoThumbnailWorker::processNext()
         return;
     }
     const QImage cached = isTail ? QImage() : loadFromCache(m_queue.first());
-    if (!cached.isNull() || (isTail && QFile::exists(cacheFilePath(m_queue.first())))) {
+    if (!cached.isNull() || (isTail && isCached(m_queue.first()))) {
         const QString path = m_queue.takeFirst();
         m_succeeded.insert(path);
         if (!isTail) {
@@ -382,15 +383,23 @@ QString VideoThumbnailWorker::cacheFilePath(const QString &path) const
 {
     // Běží na UI vlákně — otisk z výpisu složky ušetří stat() přes síť.
     const FileStamp stamp = FileStampIndex::resolve(m_stamps, path);
-    const QString keySource = path + QLatin1Char('|')
-        + QString::number(stamp.mtimeSecs) + QLatin1Char('|')
-        + QString::number(stamp.size) + QLatin1Char('|')
-        + QStringLiteral("video|")
-        + QString::number(ThumbnailSize);
-    const QString hash = QString::fromLatin1(
-        QCryptographicHash::hash(keySource.toUtf8(), QCryptographicHash::Sha1).toHex());
-    return m_diskCacheDir + QLatin1Char('/') + hash.left(2) + QLatin1Char('/')
-         + hash + QStringLiteral(".thumb");
+    return ThumbnailCacheManager::cacheFilePath(m_diskCacheDir, path, stamp, /*video=*/true);
+}
+
+bool VideoThumbnailWorker::isCached(const QString &path) const
+{
+    const QString cacheFile = cacheFilePath(path);
+    if (!QFile::exists(cacheFile)) {
+        return false;
+    }
+    noteCacheHit(cacheFile);
+    return true;
+}
+
+void VideoThumbnailWorker::noteCacheHit(const QString &cacheFile) const
+{
+    // Tenhle worker žije v UI vlákně.
+    ioPool()->start([cacheFile] { ThumbnailCacheManager::noteCacheHit(cacheFile); });
 }
 
 QImage VideoThumbnailWorker::loadFromCache(const QString &path) const
@@ -398,7 +407,12 @@ QImage VideoThumbnailWorker::loadFromCache(const QString &path) const
     if (!cacheUsable()) {
         return {};
     }
-    return QImage(cacheFilePath(path));
+    const QString cacheFile = cacheFilePath(path);
+    const QImage image(cacheFile);
+    if (!image.isNull()) {
+        noteCacheHit(cacheFile);
+    }
+    return image;
 }
 
 void VideoThumbnailWorker::saveToCache(const QString &path, const QImage &image) const
@@ -408,7 +422,9 @@ void VideoThumbnailWorker::saveToCache(const QString &path, const QImage &image)
     }
     const QString cf = cacheFilePath(path);
     QDir().mkpath(QFileInfo(cf).absolutePath());
-    saveImageAtomically(image, cf, "JPG", 90);
+    if (saveImageAtomically(image, cf, "JPG", 90)) {
+        ThumbnailCacheManager::noteCacheWrite(m_diskCacheDir, cf);
+    }
 }
 
 } // namespace pictureviewer

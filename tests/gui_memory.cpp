@@ -2,6 +2,7 @@
 // uvolňování ikon v panelu náhledů.
 #include "GuiTestSupport.hpp"
 
+#include "app/ThumbnailCacheManager.hpp"
 #include "workers/ThumbnailWorker.hpp"
 
 #ifdef Q_OS_UNIX
@@ -15,11 +16,7 @@ namespace {
 // Hotová miniatura videa v diskové cache — přehrávač pak není potřeba.
 void seedVideoThumbnail(const QString &cacheDir, const QString &path, FileStamp stamp)
 {
-    const QString source =
-        QStringLiteral("%1|%2|%3|video|192").arg(path).arg(stamp.mtimeSecs).arg(stamp.size);
-    const QString hash = QString::fromLatin1(
-        QCryptographicHash::hash(source.toUtf8(), QCryptographicHash::Sha1).toHex());
-    const QString file = QDir(cacheDir).filePath(hash.left(2) + "/" + hash + ".thumb");
+    const QString file = ThumbnailCacheManager::cacheFilePath(cacheDir, path, stamp, /*video=*/true);
     QDir().mkpath(QFileInfo(file).absolutePath());
     QImage image(192, 108, QImage::Format_RGB32);
     image.fill(Qt::red);
@@ -405,6 +402,59 @@ private slots:
         QTest::qWait(100);
         QCOMPARE(ready.count(), 2);
         QCOMPARE(ready.last().at(1).toString(), paths.at(3));
+    }
+
+    // Úklid cache maže nejdéle nepoužité — čtení i zahřívání proto musí čas
+    // použití obnovit a zápis se musí započítat do limitu.
+    void diskCache_workersReportHitsAndWrites()
+    {
+        QTemporaryDir dir, cache;
+        const QStringList images = makeImagePaths(dir.path(), 2);
+        const QString video = dir.filePath("v.mp4");
+        const QString tail = dir.filePath("tail.mp4");
+        auto stamps = QSharedPointer<FileStampIndex>::create();
+        for (const QString &path : QStringList{video, tail} + images) {
+            stamps->set(path, {1, 2});
+        }
+        const auto run = [&](const QString &path, bool cacheOnly) {
+            auto *worker = new ThumbnailWorker({path}, true, cache.path(), QSharedPointer<WorkerControl>::create());
+            worker->setFileStamps(stamps);
+            if (cacheOnly) {
+                worker->setCacheOnly({}, 0);
+            }
+            QThreadPool pool;
+            pool.start(worker);
+            pool.waitForDone();
+        };
+        run(images.at(0), false);
+        run(images.at(1), true);
+        seedVideoThumbnail(cache.path(), video, {1, 2});
+        seedVideoThumbnail(cache.path(), tail, {1, 2});
+
+        const QDateTime old = QDateTime::currentDateTime().addDays(-10);
+        QStringList files;
+        for (const QString &path : {images.at(0), images.at(1), video, tail}) {
+            files << ThumbnailCacheManager::cacheFilePath(cache.path(), path, {1, 2}, path.endsWith(".mp4"));
+            QFile file(files.last());
+            QVERIFY(file.open(QIODevice::ReadWrite | QIODevice::ExistingOnly));
+            QVERIFY(file.setFileTime(old, QFileDevice::FileModificationTime));
+        }
+        run(images.at(0), false);
+        run(images.at(1), true);
+        VideoThumbnailWorker worker(true, cache.path());
+        worker.setFileStamps(stamps);
+        worker.retarget({video, tail}, 1, 1);
+        for (const QString &file : std::as_const(files)) {
+            QTRY_VERIFY2_WITH_TIMEOUT(QFileInfo(file).lastModified() > old.addDays(1), qPrintable(file), 5000);
+        }
+
+        for (const bool cacheOnly : {false, true}) {   // zápis spustí úklid
+            const auto restore = qScopeGuard([] { ThumbnailCacheManager::setLimitsForTesting(0, 0, 0); });
+            ThumbnailCacheManager::setLimitsForTesting(1, 1, 1);
+            QFile::remove(files.at(cacheOnly));
+            run(images.at(cacheOnly), cacheOnly);
+            QTRY_COMPARE_WITH_TIMEOUT(cachedThumbFiles(cache.path()), 0, 5000);
+        }
     }
 
     void panel_removalIsFastInLargeFolder()

@@ -82,6 +82,8 @@ private slots:
 private:
     QString cacheFilePath(const QString &path) const;
     QImage loadFromCache(const QString &path) const;
+    bool isCached(const QString &path) const;
+    void noteCacheHit(const QString &cacheFile) const;
     void saveToCache(const QString &path, const QImage &image) const;
     bool cacheUsable() const { return m_diskCacheEnabled && !m_diskCacheDir.isEmpty(); }
     void finishCurrent(const QImage &image);
