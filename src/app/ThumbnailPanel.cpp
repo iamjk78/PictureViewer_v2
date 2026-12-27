@@ -28,8 +28,14 @@
 namespace {
 
 constexpr int kHasThumbnailRole = Qt::UserRole + 1;   // má skutečnou miniaturu, ne zástupnou ikonu
+constexpr int kReleasableRole = Qt::UserRole + 2;     // miniatura je v diskové cache, ikona jde uvolnit
 
 constexpr int kThumbnailSize = 96;
+
+// Ikony se drží do této vzdálenosti (v obrazovkách) od viditelné oblasti…
+constexpr int kKeepScreens = 3;
+// …a kolem aktuální položky: hlavní okno je ukazuje, než se obrázek dekóduje.
+constexpr int kKeepAroundCurrent = 2;
 
 class CenteredIconDelegate : public QStyledItemDelegate
 {
@@ -98,6 +104,7 @@ ThumbnailPanel::ThumbnailPanel(QWidget *parent)
 
     m_playIcon = style()->standardIcon(QStyle::SP_MediaPlay);
     m_thumbPool.setMaxThreadCount(kThumbnailThreads);
+    m_largePool.setMaxThreadCount(2);
     m_claims = QSharedPointer<ThumbnailClaims>::create();
 
     // Zahřívání cache: jedno vlákno, nízká priorita, ať nebere výkon ani
@@ -190,6 +197,7 @@ void ThumbnailPanel::shutdown()
     m_idleTimer->stop();
     m_videoIdleTimer->stop();
     m_pendingThumbs.clear();
+    m_largePending.clear();
     cancelActiveWorkers();
 }
 
@@ -198,13 +206,15 @@ bool ThumbnailPanel::waitForWorkers(int ms)
     QElapsedTimer timer;
     timer.start();
     const bool thumbsDone = m_thumbPool.waitForDone(ms);
-    const bool warmDone = m_warmPool.waitForDone(static_cast<int>(qMax<qint64>(0, ms - timer.elapsed())));
-    return thumbsDone && warmDone;
+    const auto remaining = [&] { return static_cast<int>(qMax<qint64>(0, ms - timer.elapsed())); };
+    const bool largeDone = m_largePool.waitForDone(remaining());
+    const bool warmDone = m_warmPool.waitForDone(remaining());
+    return thumbsDone && largeDone && warmDone;
 }
 
 void ThumbnailPanel::cancelActiveWorkers()
 {
-    if (m_activeCount > 0 || m_warmControl) {
+    if (m_activeCount > 0 || m_largeActive || m_warmControl) {
         diag::log(QStringLiteral("ThumbnailPanel: ruším workery — popředí %1, zahřívání %2")
                       .arg(m_activeCount)
                       .arg(m_warmControl ? QStringLiteral("běží") : QStringLiteral("neběží")));
@@ -215,6 +225,7 @@ void ThumbnailPanel::cancelActiveWorkers()
     m_foregroundControl->cancelled = true;
     m_foregroundControl = QSharedPointer<WorkerControl>::create();
     m_activeCount = 0;
+    m_largeActive = false;
     if (m_warmControl) {
         m_warmControl->cancelled = true;
         m_warmControl.reset();
@@ -234,6 +245,7 @@ void ThumbnailPanel::loadImages(const QStringList &paths)
 
     cancelActiveWorkers();
     m_pendingThumbs.clear();
+    m_largePending.clear();
     m_claims = QSharedPointer<ThumbnailClaims>::create();   // nový seznam = nová evidence
     m_lastWantedVideos.clear();
     m_visibleVideos.clear();
@@ -244,8 +256,8 @@ void ThumbnailPanel::loadImages(const QStringList &paths)
     m_videoTailPrepared = false;
 
     ++m_generation;
+    m_pathToItem.clear();
     clear();
-    m_pathToIndex.clear();
     m_imageItemCount = 0;
     m_videoItemCount = 0;
     m_warmSkipped = 0;
@@ -268,7 +280,7 @@ void ThumbnailPanel::addImageItems(const QStringList &paths)
 {
     // Bez překreslování po každé položce — u tisíců souborů by to trvalo sekundy.
     setUpdatesEnabled(false);
-    m_pathToIndex.reserve(m_pathToIndex.size() + static_cast<qsizetype>(paths.size()));
+    m_pathToItem.reserve(m_pathToItem.size() + static_cast<qsizetype>(paths.size()));
     for (const QString &path : paths) {
         auto *item = new QListWidgetItem();
         item->setToolTip(shownName(path.section('/', -1)));
@@ -277,23 +289,21 @@ void ThumbnailPanel::addImageItems(const QStringList &paths)
         item->setSizeHint(QSize(m_thumbSize, m_thumbSize));
 
         const QString suffix = QStringLiteral(".") + QFileInfo(path).suffix();
-        if (isVideoFile(suffix)) {
-            item->setIcon(m_playIcon);   // placeholder videa
-            ++m_videoItemCount;
-        } else if (isOfficeFile(suffix) && !hasSystemThumbnail(suffix)) {
-            // Náhled vznikne až po otevření souboru (setDocumentThumbnail).
-            item->setIcon(documentIcon(suffix));
-        } else {
-            if (isViewableDocument(suffix)) {
-                item->setIcon(documentIcon(suffix));   // než se vygeneruje miniatura
-            }
-            ++m_imageItemCount;
-        }
+        item->setIcon(placeholderIcon(suffix));
+        countItem(path, 1);
 
         addItem(item);
-        m_pathToIndex[path] = QPersistentModelIndex(indexFromItem(item));
+        m_pathToItem.insert(path, item);
     }
     setUpdatesEnabled(true);
+}
+
+QIcon ThumbnailPanel::placeholderIcon(const QString &suffix)
+{
+    if (isVideoFile(suffix)) {
+        return m_playIcon;
+    }
+    return isViewableDocument(suffix) ? documentIcon(suffix) : QIcon();
 }
 
 QIcon ThumbnailPanel::documentIcon(const QString &suffix)
@@ -353,8 +363,7 @@ void ThumbnailPanel::noteVideoHandled(int generation, const QString &path)
 void ThumbnailPanel::updateWarmupProgress()
 {
     WarmupProgress p;
-    const bool cacheOn = m_diskCacheEnabled && !m_diskCacheDir.isEmpty();
-    if (cacheOn && count() > 0 && !m_shuttingDown) {
+    if (diskCacheUsable() && count() > 0 && !m_shuttingDown) {
         p.imagesActive = !m_warmControl.isNull();
         p.imagesTotal = m_imageItemCount;
         if (p.imagesActive) {
@@ -435,11 +444,23 @@ void ThumbnailPanel::updateWantedThumbnails()
         const QRect area = horizontalStrip
             ? vp.adjusted(-vp.width() / 2, 0, vp.width() / 2, 0)
             : vp.adjusted(0, -vp.height() / 2, 0, vp.height() / 2);
+        const QRect keep = horizontalStrip
+            ? vp.adjusted(-kKeepScreens * vp.width(), 0, kKeepScreens * vp.width(), 0)
+            : vp.adjusted(0, -kKeepScreens * vp.height(), 0, kKeepScreens * vp.height());
+        const bool canRelease = diskCacheUsable();
+        const int current = currentRow();
+        // Uvolnit až po průchodu: změna ikony zneplatní rozložení a visualItemRect()
+        // by ho pak pro každou položku počítal celé znovu.
+        QList<QListWidgetItem *> farItems;
 
         for (int row = 0; row < count(); ++row) {
             QListWidgetItem *it = item(row);
             const QRect r = visualItemRect(it);
             if (!r.intersects(area)) {
+                if (canRelease && !r.intersects(keep) && qAbs(row - current) > kKeepAroundCurrent
+                    && it->data(kReleasableRole).toBool()) {
+                    farItems.append(it);
+                }
                 continue;
             }
             const QString path = it->data(Qt::UserRole).toString();
@@ -449,6 +470,9 @@ void ThumbnailPanel::updateWantedThumbnails()
             }
             const bool isVideo = isVideoFile(QStringLiteral(".") + QFileInfo(path).suffix());
             (isVideo ? videos : images).append({row, r.intersects(vp)});
+        }
+        for (QListWidgetItem *farItem : std::as_const(farItems)) {
+            releaseThumbnail(farItem);
         }
     }
 
@@ -477,18 +501,26 @@ void ThumbnailPanel::updateWantedThumbnails()
     std::sort(videos.begin(), videos.end(), byPriority);
 
     m_pendingThumbs.clear();
-    int wantedImages = 0;
+    QStringList wantedLarge;
     for (const Candidate &c : images) {
-        ++wantedImages;
         const QString path = item(c.row)->data(Qt::UserRole).toString();
         if (!m_claims->contains(path)) {
             m_pendingThumbs.append(path);
+        } else if (m_largePending.removeOne(path)) {
+            wantedLarge.append(path);
         }
     }
+    for (const QString &path : std::as_const(m_largePending)) {
+        m_claims->release(path);   // odjelo z dohledu dřív, než na něj došlo
+    }
+    m_largePending = wantedLarge;
 
     QStringList wantedVideos;
     for (const Candidate &c : videos) {
-        wantedVideos.append(item(c.row)->data(Qt::UserRole).toString());
+        // Hotové už generátor nepotřebuje; uvolněné mu vydá znovu z cache.
+        if (!item(c.row)->data(kHasThumbnailRole).toBool()) {
+            wantedVideos.append(item(c.row)->data(Qt::UserRole).toString());
+        }
     }
     m_visibleVideos = wantedVideos;
     emitWantedVideos();
@@ -503,46 +535,82 @@ void ThumbnailPanel::dispatchThumbnails()
         if (itemForPath(path) == nullptr || !m_claims->claim(path)) {
             continue;   // mezitím smazáno, nebo už zpracováno
         }
-
-        const int generation = m_generation;
-        const quint64 workerId = ++m_nextWorkerId;
-        // Worker je obyčejný QRunnable (pool ho sám smaže) a nic o něm si panel
-        // nepamatuje — ani ukazatel, ani spojení. Výsledky vrací zpětnými
-        // voláními z vlákna workeru, která je jen předají do UI vlákna;
-        // QPointer zajistí, že se po zničení panelu nic nedoručí.
-        auto *worker = new ThumbnailWorker(QStringList{path}, m_diskCacheEnabled, m_diskCacheDir,
-                                           m_foregroundControl);
-        worker->setFileStamps(m_stamps);
-        QPointer<ThumbnailPanel> self(this);
-        worker->setCallbacks(
-            [self, generation](const QString &thumbPath, const QImage &image) {
-                if (!self) {
-                    return;
-                }
-                QMetaObject::invokeMethod(self.data(), [self, generation, thumbPath, image] {
-                    if (self) {
-                        self->onThumbnailReady(generation, thumbPath, image);
-                    }
-                }, Qt::QueuedConnection);
-            },
-            [self, generation, workerId, path] {
-                if (!self) {
-                    return;
-                }
-                QMetaObject::invokeMethod(self.data(), [self, generation, workerId, path] {
-                    if (self) {
-                        self->onForegroundWorkerFinished(generation, workerId, path);
-                    }
-                }, Qt::QueuedConnection);
-            });
-        diag::log(QStringLiteral("miniatura popředí START #%1 %2 (generace %3)")
-                      .arg(workerId).arg(QFileInfo(path).fileName()).arg(generation));
         ++m_activeCount;
-        m_thumbPool.start(worker);
+        startThumbnailWorker(path, false);
+    }
+    while (!m_shuttingDown && !m_largeActive && !m_largePending.isEmpty()) {
+        const QString path = m_largePending.takeFirst();
+        if (itemForPath(path) == nullptr || !m_claims->contains(path)) {
+            continue;   // mezitím smazáno nebo přejmenováno
+        }
+        m_largeActive = true;
+        startThumbnailWorker(path, true);
     }
 }
 
-void ThumbnailPanel::onForegroundWorkerFinished(int generation, quint64 workerId, const QString &path)
+void ThumbnailPanel::startThumbnailWorker(const QString &path, bool large)
+{
+    const int generation = m_generation;
+    const quint64 workerId = ++m_nextWorkerId;
+    // Worker je obyčejný QRunnable (pool ho sám smaže) a nic o něm si panel
+    // nepamatuje — ani ukazatel, ani spojení. Výsledky vrací zpětnými
+    // voláními z vlákna workeru, která je jen předají do UI vlákna;
+    // QPointer zajistí, že se po zničení panelu nic nedoručí.
+    auto *worker = new ThumbnailWorker(QStringList{path}, m_diskCacheEnabled, m_diskCacheDir,
+                                       m_foregroundControl);
+    worker->setFileStamps(m_stamps);
+    QPointer<ThumbnailPanel> self(this);
+    worker->setCallbacks(
+        [self, generation](const QString &thumbPath, const QImage &image) {
+            if (!self) {
+                return;
+            }
+            QMetaObject::invokeMethod(self.data(), [self, generation, thumbPath, image] {
+                if (self) {
+                    self->onThumbnailReady(generation, thumbPath, image);
+                }
+            }, Qt::QueuedConnection);
+        },
+        [self, generation, workerId, path, large] {
+            if (!self) {
+                return;
+            }
+            QMetaObject::invokeMethod(self.data(), [self, generation, workerId, path, large] {
+                if (self) {
+                    self->onForegroundWorkerFinished(generation, workerId, path, large);
+                }
+            }, Qt::QueuedConnection);
+        });
+    if (!large) {
+        worker->setPostponeLarge([self, generation](const QString &largePath) {
+            if (!self) {
+                return;
+            }
+            QMetaObject::invokeMethod(self.data(), [self, generation, largePath] {
+                if (self) {
+                    self->onLargeImagePostponed(generation, largePath);
+                }
+            }, Qt::QueuedConnection);
+        });
+    }
+    diag::log(QStringLiteral("miniatura popředí START #%1 %2 (generace %3%4)")
+                  .arg(workerId).arg(QFileInfo(path).fileName()).arg(generation)
+                  .arg(large ? QStringLiteral(", velký obrázek") : QString()));
+    (large ? m_largePool : m_thumbPool).start(worker);
+}
+
+void ThumbnailPanel::onLargeImagePostponed(int generation, const QString &path)
+{
+    if (generation != m_generation || m_shuttingDown || !m_claims->contains(path)
+        || m_largePending.contains(path)) {
+        return;
+    }
+    m_largePending.append(path);
+    dispatchThumbnails();
+}
+
+void ThumbnailPanel::onForegroundWorkerFinished(int generation, quint64 workerId, const QString &path,
+                                                bool large)
 {
     diag::log(QStringLiteral("miniatura popředí HOTOVO #%1 %2 (generace volání %3, aktuální %4, položka v panelu: %5)")
                   .arg(workerId).arg(QFileInfo(path).fileName()).arg(generation).arg(m_generation)
@@ -552,12 +620,14 @@ void ThumbnailPanel::onForegroundWorkerFinished(int generation, quint64 workerId
     if (generation != m_generation) {
         return;
     }
-    if (m_activeCount > 0) {
-        --m_activeCount;
+    if (large) {
+        m_largeActive = false;
+    } else {
+        m_activeCount = qMax(0, m_activeCount - 1);
+        ++m_doneCount;
     }
-    ++m_doneCount;
     dispatchThumbnails();
-    if (m_activeCount == 0 && m_pendingThumbs.isEmpty()) {
+    if (!foregroundBusy()) {
         diag::log(diag::thumbSummary(m_doneCount, m_statsTimer.elapsed()));
     }
     maybeStartWarmup();   // popředí dojelo — případně navázat zahříváním
@@ -622,7 +692,7 @@ void ThumbnailPanel::maybeStartWarmup()
         return;
     }
     // Popředí (viditelné miniatury) má přednost — zahřívání navazuje, až dojede.
-    if (m_activeCount != 0 || !m_pendingThumbs.isEmpty()) {
+    if (foregroundBusy()) {
         return;
     }
 
@@ -641,7 +711,7 @@ void ThumbnailPanel::maybeStartWarmup()
 
     // Bez použitelné diskové cache by zahřívání nemělo smysl (nic by se
     // neuložilo) a jen zbytečně četlo ze sítě.
-    if (!m_diskCacheEnabled || m_diskCacheDir.isEmpty()) {
+    if (!diskCacheUsable()) {
         return;
     }
 
@@ -699,7 +769,7 @@ void ThumbnailPanel::maybeStartVideoWarmup()
         || m_videoWarmupActive) {
         return;
     }
-    if (m_activeCount != 0 || !m_pendingThumbs.isEmpty() || !m_warmControl.isNull()) {
+    if (foregroundBusy() || !m_warmControl.isNull()) {
         return;
     }
     // Zahřívání obrázků se musí nejdřív vyhodnotit (maybeStartWarmup nastaví
@@ -710,7 +780,7 @@ void ThumbnailPanel::maybeStartVideoWarmup()
     if (!m_warmPrepared) {
         return;
     }
-    if (!m_diskCacheEnabled || m_diskCacheDir.isEmpty()) {
+    if (!diskCacheUsable()) {
         return;   // bez cache by generování videí nemělo smysl
     }
 
@@ -752,11 +822,7 @@ void ThumbnailPanel::emitWantedVideos()
 
 QListWidgetItem *ThumbnailPanel::itemForPath(const QString &path) const
 {
-    const QPersistentModelIndex idx = m_pathToIndex.value(path);
-    if (!idx.isValid()) {
-        return nullptr;   // cesta neznámá, nebo řádek už byl smazán
-    }
-    return item(idx.row());
+    return m_pathToItem.value(path);
 }
 
 void ThumbnailPanel::setCurrentIndex(int index)
@@ -785,7 +851,10 @@ void ThumbnailPanel::removeImage(int index)
                       .arg(m_claims->contains(path) ? QStringLiteral("ano") : QStringLiteral("ne"))
                       .arg(m_pendingThumbs.contains(path) ? QStringLiteral("ano") : QStringLiteral("ne")));
         countItem(path, -1);
-        m_pathToIndex.remove(path);
+        // Pod touž cestou už může být jiná položka (přejmenování přes existující).
+        if (itemForPath(path) == item(index)) {
+            m_pathToItem.remove(path);
+        }
         m_claims->release(path);
         delete takeItem(index);
     }
@@ -796,7 +865,8 @@ void ThumbnailPanel::updateImagePath(const QString &oldPath, const QString &newP
     if (QListWidgetItem *target = itemForPath(oldPath)) {
         target->setData(Qt::UserRole, newPath);
         target->setToolTip(shownName(newPath.section('/', -1)));
-        m_pathToIndex[newPath] = m_pathToIndex.take(oldPath);
+        m_pathToItem.remove(oldPath);
+        m_pathToItem.insert(newPath, target);
         // Miniatura (nebo pokus o ni) patří k souboru, ne k jeho starému názvu.
         if (target->data(kHasThumbnailRole).toBool()) {
             m_claims->rename(oldPath, newPath);
@@ -863,24 +933,42 @@ void ThumbnailPanel::onThumbnailReady(int generation, const QString &path, const
         return;
     }
 
+    setThumbnail(path, image, diskCacheUsable());
+}
+
+void ThumbnailPanel::setThumbnail(const QString &path, const QImage &image, bool releasable)
+{
     if (QListWidgetItem *target = itemForPath(path)) {
         target->setIcon(QIcon(QPixmap::fromImage(image)));
         target->setData(kHasThumbnailRole, true);
+        target->setData(kReleasableRole, releasable);
     }
+}
+
+void ThumbnailPanel::releaseThumbnail(QListWidgetItem *item)
+{
+    const QString path = item->data(Qt::UserRole).toString();
+    item->setIcon(placeholderIcon(QStringLiteral(".") + QFileInfo(path).suffix()));
+    item->setData(kHasThumbnailRole, false);
+    item->setData(kReleasableRole, false);
+    m_claims->release(path);
 }
 
 void ThumbnailPanel::refreshThumbnail(const QString &path)
 {
-    if (itemForPath(path) == nullptr) {
+    QListWidgetItem *target = itemForPath(path);
+    if (target == nullptr) {
         return;
     }
     if (isVideoFile(QStringLiteral(".") + QFileInfo(path).suffix())) {
+        target->setData(kHasThumbnailRole, false);
         m_lastWantedVideos.clear();
         scheduleThumbnailUpdate();
         return;
     }
     m_claims->release(path);
     m_pendingThumbs.removeAll(path);
+    m_largePending.removeAll(path);
     m_pendingThumbs.prepend(path);
     dispatchThumbnails();
 }
@@ -890,10 +978,7 @@ void ThumbnailPanel::setDocumentThumbnail(const QString &path, const QImage &ima
     if (image.isNull()) {
         return;
     }
-    if (QListWidgetItem *target = itemForPath(path)) {
-        target->setIcon(QIcon(QPixmap::fromImage(image)));
-        target->setData(kHasThumbnailRole, true);
-    }
+    setThumbnail(path, image, false);   // existuje jen v paměti
 }
 
 void ThumbnailPanel::setVideoThumbnail(int generation, const QString &path, const QImage &image)
@@ -901,10 +986,7 @@ void ThumbnailPanel::setVideoThumbnail(int generation, const QString &path, cons
     if (generation != m_generation || image.isNull()) {
         return;
     }
-    if (QListWidgetItem *target = itemForPath(path)) {
-        target->setIcon(QIcon(QPixmap::fromImage(image)));
-        target->setData(kHasThumbnailRole, true);
-    }
+    setThumbnail(path, image, diskCacheUsable());
 }
 
 void ThumbnailPanel::applyThumbSize(int size)
