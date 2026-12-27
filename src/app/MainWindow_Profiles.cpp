@@ -17,9 +17,11 @@
 #include "workers/VideoThumbnailWorker.hpp"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QInputDialog>
@@ -121,6 +123,12 @@ void MainWindow::switchProfile(const QString &profileName)
     }
     diag::log(QStringLiteral("switchProfile: %1 → %2").arg(m_profileManager->activeProfile(), profileName));
 
+    if (!m_profileManager->setActiveProfile(profileName)) {
+        refreshProfileMenu();
+        m_statusLabel->setText(tr("Profil „%1“ už neexistuje.").arg(profileName));
+        return;
+    }
+
     // Uložit stav okna aktuálního profilu.
     m_settingsManager->setWindowGeometry(saveGeometry());
     m_settingsManager->setWindowState(saveState());
@@ -145,9 +153,6 @@ void MainWindow::switchProfile(const QString &profileName)
     if (stopVideoIfPlaying()) {
         m_centralStack->setCurrentWidget(m_imageView);
     }
-
-    // Přepnout profil.
-    m_profileManager->setActiveProfile(profileName);
 
     // Znovu vytvořit SettingsManager (přiřazení uvolní ten starý).
     m_settingsManager = std::make_unique<SettingsManager>(
@@ -216,8 +221,12 @@ void MainWindow::switchProfile(const QString &profileName)
             action->setChecked((value.toInt() == 1) == m_settingsManager->sortAscending());
         } else if (name.startsWith(QLatin1String("pin:"))) {
             action->setChecked(m_settingsManager->toolbarPinnedFullscreen(value));
+        } else if (name == QLatin1String("diskCache")) {
+            action->setChecked(m_settingsManager->thumbnailCacheEnabled());
         }
     }
+    m_shrinkToFitCheckBox->setChecked(m_settingsManager->shrinkToFitEnabled());
+    m_zoomToFitCheckBox->setChecked(m_settingsManager->zoomToFitEnabled());
     m_rememberLastFolderAction->setChecked(m_settingsManager->rememberLastFolder());
     m_enableDeleteImageAction->setChecked(m_settingsManager->enableDeleteImage());
     m_enableMoveToDeleteAction->setChecked(m_settingsManager->enableMoveToDelete());
@@ -332,6 +341,10 @@ void MainWindow::manageProfiles()
         }
     });
 
+    auto thumbnailCacheOf = [this](const QString &name) {
+        return SettingsManager(m_profileManager->configPath(name), name).effectiveThumbnailCacheDir();
+    };
+
     connect(renameBtn, &QPushButton::clicked, &dialog, [&] {
         const QString old = selectedName();
         if (old.isEmpty()) {
@@ -351,7 +364,12 @@ void MainWindow::manageProfiles()
         if (!ok || name.isEmpty()) {
             return;
         }
+        const QString oldCache = thumbnailCacheOf(old);
         if (m_profileManager->renameProfile(old, name.trimmed())) {
+            const QString newCache = thumbnailCacheOf(name.trimmed());
+            if (!QFileInfo::exists(newCache)) {
+                QDir().rename(oldCache, newCache);
+            }
             fillList();
             refreshProfileMenu();
         } else {
@@ -399,7 +417,14 @@ void MainWindow::manageProfiles()
             showError(tr("Aktivní profil nelze smazat — nejdřív přepni na jiný profil."));
             return;
         }
+        const QString cacheDir = thumbnailCacheOf(name);
         if (m_profileManager->deleteProfile(name)) {
+            // Složku může sdílet profil lišící se jen velikostí písmen.
+            const bool shared = m_profileManager->profiles().contains(name, Qt::CaseInsensitive);
+            if (!shared && !QFileInfo(cacheDir).isSymLink()
+                && cacheDir.endsWith(QStringLiteral("/PictureViewerThumbs/") + name)) {
+                QDir(cacheDir).removeRecursively();
+            }
             fillList();
             refreshProfileMenu();
         } else {

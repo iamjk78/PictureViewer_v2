@@ -83,7 +83,8 @@ void FolderScanWorker::run()
         } else {
             paths = catalog.loadFolder(
                 m_folderPath, m_includePdf, m_sortKey, m_ascending,
-                m_includeImages, m_includeVideos, m_stamps.data());
+                m_includeImages, m_includeVideos, m_stamps.data(),
+                [this] { return m_cancelled.load(); });
         }
         diag::log(QStringLiteral("sken: %1 %2 souborů, %3 dávek, celkem %4 ms")
                       .arg(m_cancelled.load() ? QStringLiteral("ZRUŠEN po") : QStringLiteral("hotovo,"))

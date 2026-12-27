@@ -15,10 +15,13 @@ QString decodeText(const QByteArray &data);
 // neznámá nebo prázdná sada → stejná detekce jako decodeText().
 QString decodeCharset(const QByteArray &data, const QByteArray &charset);
 
+// Dekóduje HTML: BOM, platné UTF-8, jinak sada, kterou stránka sama uvádí.
+QString decodeHtml(const QByteArray &html);
+
 // HTML samo říká, v jakém je kódování (BOM, <meta charset> nebo XML hlavička).
 bool declaresCharset(const QByteArray &html);
 
-// Oddělovač CSV podle prvního řádku: ';', ',' nebo tabulátor.
+// Oddělovač CSV podle prvního řádku, který nějaký obsahuje (nad tabulkou bývá nadpis): ';', ',' nebo tabulátor.
 QChar detectCsvDelimiter(const QString &text);
 
 // Rozdělí CSV na řádky a buňky (uvozovky, zdvojené uvozovky, zalomení uvnitř
@@ -37,6 +40,9 @@ QString stripScriptsAndStyles(const QString &html);
 // s každou úrovní zdražuje násobně a pár set bajtů by zamrazilo aplikaci.
 // Omezí i hloubku ostatních vnořených prvků a šířku buněk (colspan/rowspan).
 QString limitTableNesting(const QString &html, int maxDepth);
+
+// Totéž pro HTML uvnitř Markdownu; ukázky kódu a adresy v <> zůstanou celé.
+QString limitMarkdownHtml(const QString &markdown, int maxDepth);
 
 // Markdown tabulka tak velká, že by její sazba zamrazila okno.
 bool hasHugeMarkdownTable(const QString &markdown);

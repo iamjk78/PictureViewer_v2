@@ -130,16 +130,18 @@ QNetworkReply *UpdateChecker::startGet(const QUrl &url, int timeoutMs)
 void UpdateChecker::checkForUpdates(bool silent)
 {
     if (m_busy) {
+        m_silentCheck = m_silentCheck && silent;
         return;
     }
     m_busy = true;
+    m_silentCheck = silent;
 
     QNetworkReply *reply = startGet(QUrl(QString::fromLatin1(kLatestReleaseUrl)),
                                     kApiTimeoutMs);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, silent] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
         reply->deleteLater();
         m_busy = false;
-        onCheckFinished(reply, silent);
+        onCheckFinished(reply, m_silentCheck);
     });
 }
 
@@ -384,11 +386,14 @@ void UpdateChecker::onInstallerFinished(QNetworkReply *reply)
         return;
     }
 
-    launchInstaller();
+    emit installerReady();
 }
 
 void UpdateChecker::launchInstaller()
 {
+    if (!m_installerFile) {
+        return;
+    }
     const QString exePath = m_installerFile->fileName();
     m_installerFile.reset();
 

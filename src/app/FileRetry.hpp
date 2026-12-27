@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/DiagLog.hpp"
+#include "core/ImageSaveFormat.hpp"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -84,9 +85,11 @@ inline bool moveFile(const QString &from, const QString &to)
     const QFileInfo source(from);
     const QDateTime modified = source.lastModified();
     const QDateTime created = source.birthTime();
+    const FileExtras extras(from);   // štítky a komentáře Finderu kopie nepřenáší
     if (!QFile::copy(from, to)) {
         return false;
     }
+    extras.applyTo(to);
     QFile copy(to);
     if (copy.open(QIODevice::ReadWrite)) {
         if (created.isValid()) {

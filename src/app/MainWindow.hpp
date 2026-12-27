@@ -161,7 +161,7 @@ private slots:
 
 private:
     void cancelAllWorkers();   // cancel + disconnect every background task
-    void loadFolder(const QString &folderPath);
+    void loadFolder(const QString &requestedFolder);
     // Přeruší načítání složky (Esc / tlačítko Zrušit). Už načtené soubory
     // zůstanou zobrazené; seznam je pak neúplný a nesetříděný (F5 načte znovu).
     void cancelScan();
@@ -311,7 +311,8 @@ private:
     // ho sestaví jednou pro celou dávku. Bez něj se index sestaví z aktuálního
     // seznamu, je-li důvěryhodně úplný, jinak se páry hledají na disku.
     QStringList resolveCompanionSet(const QString &activeFile, const QString &verb,
-                                    bool &cancelled, const CompanionIndex *index = nullptr);
+                                    bool &cancelled, const CompanionIndex *index = nullptr,
+                                    QSet<QString> *handled = nullptr);
     // Seznam souborů v aplikaci je úplný a aktuální natolik, že se z něj dají
     // brát páry bez dotazů na úložiště (viz CompanionIndex).
     bool companionListIsComplete(const QString &file) const;
@@ -374,6 +375,7 @@ private:
     int m_scanStreamedCount = 0;        // kolik souborů zatím přišlo
     QSet<QString> m_removedDuringScan;            // smazané / přesunuté za běhu skenu
     QHash<QString, QString> m_renamedDuringScan;  // přejmenované za běhu skenu (starý → nový)
+    QString m_reloadedPath;              // zobrazený soubor, jehož složka se právě obnovuje (F5)
     int m_indexBeforeScan = -1;          // m_currentIndex před displayPathEarly (pro zrušení skenu)
     QString m_folderBeforeScan;         // pro návrat při zrušení před první dávkou
     QWidget *m_scanProgressWidget = nullptr;   // "Načítám složku… N souborů [Zrušit]"
@@ -416,6 +418,9 @@ private:
     // na macOS/Qt spolehlivě nevrací přesně stejnou pozici/velikost, proto se
     // ukládá a po exitFullscreen() se vynuceně obnoví.
     QRect m_geometryBeforeFullscreen;
+    QByteArray m_savedGeometryBeforeFullscreen;   // pro uložení při zavření z celé obrazovky
+    QByteArray m_savedStateBeforeFullscreen;
+    contentstate::ContentKind m_kindBeforeVideo = contentstate::ContentKind::Image;   // co je pod videem z klávesy G
     bool m_maximizedBeforeFullscreen = false;
     bool m_shuttingDown = false;
     bool m_thumbnailDockWasVisible = true;   // stav panelu před vstupem do fullscreenu
@@ -490,7 +495,8 @@ private:
     QLabel *m_pdfPageLabel = nullptr; // indikátor "strana X / Y" v PDF toolbaru
     QToolButton *m_sortButton = nullptr; // dropdown tlačítko řazení v toolbaru
 
-    void updateSortButtonText(); // aktualizuje popisek m_sortButton podle nastavení
+    void updateSortButtonText();
+    void syncSortActions(); // aktualizuje popisek m_sortButton podle nastavení
     QToolButton *m_slideshowIntervalButton = nullptr; // dropdown tlačítko intervalu slideshow
     void updateSlideshowIntervalButtonText(); // aktualizuje popisek podle aktuálního intervalu
     SlideshowController *m_slideshowController;
@@ -580,6 +586,8 @@ private:
     void onResizeImage();
     // image: co zapsat (prázdný = to, co je zobrazené); quality: -1 = výchozí
     // kvalita formátu (JPEG 92).
+    bool dropMissingFile(const QString &path, const QSet<QString> &beforeAnchor,
+                         int &removedBeforeAnchor);
     bool saveImageToPath(const QString &targetPath, const QImage &image = QImage(),
                          int quality = -1);
     // Zobrazí dialog pro zadání názvu a výběr cílové složky. Kolizi jména

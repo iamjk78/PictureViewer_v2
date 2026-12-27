@@ -397,8 +397,10 @@ bool ProfileManager::deleteProfile(const QString &name)
     }
     // Kolize vzniklá ve starší verzi: adresář patří i jinému profilu — jen
     // odebrat ze seznamu.
-    if (!sharesDirectory(name, name)) {
-        QDir(dir).removeRecursively();
+    // Nesmazaná data by zdědil nový profil se stejným názvem.
+    if (!sharesDirectory(name, name) && !QDir(dir).removeRecursively()) {
+        m_lastError = QStringLiteral("Data profilu se nepodařilo smazat celá.");
+        return false;
     }
 
     m_profiles.removeAll(name);
@@ -441,16 +443,17 @@ bool ProfileManager::duplicateProfile(const QString &srcName, const QString &new
     return true;
 }
 
-void ProfileManager::setActiveProfile(const QString &name)
+bool ProfileManager::setActiveProfile(const QString &name)
 {
     refresh();
     if (!m_profiles.contains(name)) {
-        return;
+        return false;   // smazalo ho jiné okno aplikace
     }
     m_activeProfile = name;
     QDir().mkpath(profileDir(m_activeProfile));
     markInUse();
     save();
+    return true;
 }
 
 void ProfileManager::setStartupMode(StartupMode mode)

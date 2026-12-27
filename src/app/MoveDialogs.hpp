@@ -90,7 +90,7 @@ public:
 
     // verb: sloveso akce v infinitivu, např. "přesunout" nebo "smazat".
     CompanionActionDialog(const QString &activeName, const QStringList &companionNames,
-                          const QString &verb, QWidget *parent = nullptr);
+                          const QString &verb, bool cancelByDefault, QWidget *parent = nullptr);
 
     Choice choice() const { return m_choice; }
 

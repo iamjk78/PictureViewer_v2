@@ -280,8 +280,8 @@ void VideoPlayer::recreatePlayer()
     connect(m_player, &QMediaPlayer::errorOccurred, this,
             [this](QMediaPlayer::Error error, const QString &message) {
                 diag::log(QStringLiteral("video %1: chyba %2: %3")
-                              .arg(shownName(QFileInfo(m_currentPath).fileName()))
-                              .arg(static_cast<int>(error)).arg(message));
+                              .arg(shownName(QFileInfo(m_currentPath).fileName()),
+                                   QString::number(static_cast<int>(error)), message));
                 // Nepodporovaný formát se opakováním nespraví.
                 if (error != QMediaPlayer::FormatError && m_playAttempt < MaxPlayAttempts) {
                     m_playAttempt++;
@@ -604,7 +604,12 @@ void VideoPlayer::retryPlayFile()
     if (m_currentPath.isEmpty()) {
         return;
     }
+    // setSource() na starém přehrávači by ohlásil stopped() — hlavní okno by se
+    // vrátilo k obrázku a video by hrálo skryté.
+    recreatePlayer();
+    m_videoItem->setRotation(m_rotationDeg);
     m_player->setSource(QUrl::fromLocalFile(m_currentPath));
+    m_player->setLoops(QMediaPlayer::Infinite);
     m_player->play();
     m_loadTimeoutTimer->start();
 }

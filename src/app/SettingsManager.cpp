@@ -412,6 +412,7 @@ QStringList SettingsManager::favoriteFolderColors() const
 
 bool SettingsManager::addFavoriteFolder(const QString &folderPath, const QString &colorHex)
 {
+    m_settings->sync();   // seznam mohlo změnit jiné spuštěné okno
     QStringList favorites = favoriteFolders();
     if (favorites.size() >= kMaxFavoriteFolders) {
         return false;   // limit dosažen
@@ -434,6 +435,7 @@ bool SettingsManager::addFavoriteFolder(const QString &folderPath, const QString
 
 void SettingsManager::removeFavoriteFolder(const QString &folderPath)
 {
+    m_settings->sync();   // seznam mohlo změnit jiné spuštěné okno
     QStringList favorites = favoriteFolders();
     QStringList colors = favoriteFolderColors();
 
@@ -456,6 +458,7 @@ bool SettingsManager::isFavoriteFolder(const QString &folderPath) const
 
 void SettingsManager::setFavoriteFolderColor(const QString &folderPath, const QString &colorHex)
 {
+    m_settings->sync();   // seznam mohlo změnit jiné spuštěné okno
     QStringList favorites = favoriteFolders();
     QStringList colors = favoriteFolderColors();
     int idx = favorites.indexOf(folderPath);

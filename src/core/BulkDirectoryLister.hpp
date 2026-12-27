@@ -11,6 +11,7 @@ struct ListedFile {
     QString name;
     qint64 size = 0;
     qint64 mtimeSecs = 0;
+    qint64 mtimeNsecs = 0;   // zlomek sekundy — pořadí snímků ze série
 };
 
 // Výpis běžných souborů ve složce (bez skrytých). Callback vrací false =

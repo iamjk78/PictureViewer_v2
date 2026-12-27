@@ -283,7 +283,8 @@ QString MoveConflictDialog::newFileName() const
 
 CompanionActionDialog::CompanionActionDialog(const QString &activeName,
                                              const QStringList &companionNames,
-                                             const QString &verb, QWidget *parent)
+                                             const QString &verb, bool cancelByDefault,
+                                             QWidget *parent)
     : QDialog(parent)
 {
     setWindowTitle(tr("Nalezeny související soubory"));
@@ -322,6 +323,11 @@ CompanionActionDialog::CompanionActionDialog(const QString &activeName,
         m_choice = Choice::Cancel;
         reject();
     });
+
+    // Enter nesmí smazat celou sadu.
+    QPushButton *defaultBtn = cancelByDefault ? cancelBtn : allBtn;
+    defaultBtn->setDefault(true);
+    defaultBtn->setFocus();
 
     buttonLayout->addStretch();
     buttonLayout->addWidget(allBtn);

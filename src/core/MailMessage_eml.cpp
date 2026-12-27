@@ -5,6 +5,8 @@
 #include <QHash>
 #include <QRegularExpression>
 
+#include <cctype>
+
 namespace pictureviewer::mail {
 
 namespace {
@@ -67,9 +69,10 @@ QByteArray decodeQuotedPrintable(const QByteArray &data, bool header)
             ++i;   // měkké zalomení
         } else {
             const QByteArray hex = data.mid(i + 1, 2);
-            const QByteArray byte = QByteArray::fromHex(hex);
-            if (hex.size() == 2 && byte.size() == 1) {
-                result += byte;
+            // fromHex() neplatné znaky přeskakuje, proto kontrola každého zvlášť.
+            if (hex.size() == 2 && std::isxdigit(static_cast<unsigned char>(hex.at(0)))
+                && std::isxdigit(static_cast<unsigned char>(hex.at(1)))) {
+                result += QByteArray::fromHex(hex);
                 i += 2;
             } else {
                 result += c;
@@ -160,10 +163,49 @@ QString parameter(const QByteArray &header, const QByteArray &name)
                                   extended.left(first).toLower());
 }
 
-void readPart(const Part &part, MailMessage &message, int depth, int &parts)
+struct Body {
+    QString plain;
+    QString html;
+
+    bool isEmpty() const { return plain.isEmpty() && html.isEmpty(); }
+    QString toHtml() const
+    {
+        return !html.isEmpty() || plain.isEmpty()
+                   ? html
+                   : QStringLiteral("<div style=\"white-space:pre-wrap\">%1</div>")
+                         .arg(textdoc::wrapLongLines(plain).toHtmlEscaped());
+    }
+};
+
+// Text pokračující za přílohou se připojí; z verzí téhož textu platí první.
+void addBody(Body &body, const Body &next, bool alternative)
+{
+    if (alternative) {
+        if (body.plain.isEmpty()) {
+            body.plain = next.plain;
+        }
+        if (body.html.isEmpty()) {
+            body.html = next.html;
+        }
+        return;
+    }
+    if (body.isEmpty()) {
+        body = next;
+    } else if (!next.isEmpty()) {
+        if (!body.html.isEmpty() || !next.html.isEmpty()) {
+            body.html = body.toHtml() + next.toHtml();
+        }
+        if (!next.plain.isEmpty()) {
+            body.plain += (body.plain.isEmpty() ? QString() : QStringLiteral("\n")) + next.plain;
+        }
+    }
+}
+
+// hasBody: text zprávy už je známý, pojmenovaná textová část je tedy příloha.
+Body readPart(const Part &part, MailMessage &message, int depth, int &parts, bool hasBody)
 {
     if (depth > kMaxDepth || ++parts > kMaxParts) {
-        return;
+        return {};
     }
     const QByteArray contentType = part.headers.value("content-type", "text/plain");
     const QByteArray type = contentType.split(';').first().trimmed().toLower();
@@ -171,8 +213,10 @@ void readPart(const Part &part, MailMessage &message, int depth, int &parts)
     if (type.startsWith("multipart/")) {
         const QByteArray delimiter = "--" + parameter(contentType, "boundary").toLatin1();
         if (delimiter.size() <= 2) {
-            return;
+            return {};
         }
+        const bool alternative = type == "multipart/alternative";
+        Body body;
         qsizetype position = part.body.indexOf(delimiter);
         while (position >= 0 && parts <= kMaxParts) {
             qsizetype start = part.body.indexOf('\n', position + delimiter.size());
@@ -182,10 +226,13 @@ void readPart(const Part &part, MailMessage &message, int depth, int &parts)
             ++start;
             const qsizetype next = part.body.indexOf('\n' + delimiter, start - 1);
             const qsizetype end = next < 0 ? part.body.size() : qMax(start, next);
-            readPart(splitPart(part.body.mid(start, end - start)), message, depth + 1, parts);
+            addBody(body,
+                    readPart(splitPart(part.body.mid(start, end - start)), message, depth + 1, parts,
+                             hasBody || (!alternative && !body.isEmpty())),
+                    alternative);
             position = next < 0 ? -1 : next + 1;
         }
-        return;
+        return body;
     }
 
     const QByteArray encoding = part.headers.value("content-transfer-encoding").toLower();
@@ -200,21 +247,22 @@ void readPart(const Part &part, MailMessage &message, int depth, int &parts)
         name = parameter(contentType, "name");
     }
     const bool isText = type == "text/plain" || type == "text/html";
-    if (disposition.toLower().startsWith("attachment") || !isText) {
+    if (disposition.toLower().startsWith("attachment") || !isText || (hasBody && !name.isEmpty())) {
         if (name.isEmpty() && type == "message/rfc822") {
             name = decodeHeader(splitPart(content).headers.value("subject")) + QStringLiteral(".eml");
         }
         if (!name.isEmpty()) {
             message.attachments.append({name, content.size()});
         }
-        return;
+        return {};
     }
 
-    QString &target = type == "text/html" ? message.htmlBody : message.plainBody;
-    if (target.isEmpty()) {
-        const QByteArray charset = parameter(contentType, "charset").toLatin1().toLower();
-        target = textdoc::decodeCharset(content, charset);
+    const QByteArray charset = parameter(contentType, "charset").toLatin1().toLower();
+    if (type == "text/html") {
+        return {{}, charset.isEmpty() ? textdoc::decodeHtml(content)
+                                      : textdoc::decodeCharset(content, charset)};
     }
+    return {textdoc::decodeCharset(content, charset), {}};
 }
 
 } // namespace
@@ -237,7 +285,9 @@ std::optional<MailMessage> parseEml(const QByteArray &data)
     message.cc = decodeHeader(root.headers.value("cc"));
     message.date = decodeHeader(root.headers.value("date"));
     int parts = 0;
-    readPart(root, message, 0, parts);
+    const Body body = readPart(root, message, 0, parts, false);
+    message.plainBody = body.plain;
+    message.htmlBody = body.html;
     return message;
 }
 

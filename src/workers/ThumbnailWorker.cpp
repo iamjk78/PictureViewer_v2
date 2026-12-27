@@ -284,7 +284,7 @@ QImage textThumbnail(const QString &path, const QString &suffix)
         text = message->subject + QStringLiteral("\n\n") + message->from + QStringLiteral("\n\n")
                + message->plainBody;
     } else {
-        text = textdoc::decodeText(data);
+        text = isHtml ? textdoc::decodeHtml(data) : textdoc::decodeText(data);
     }
     if (isHtml) {
         OfflineDocument document;

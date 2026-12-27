@@ -61,7 +61,11 @@ print_ok "Bundle structure OK"
 
 # ── Deploy Qt (macdeployqt preserves framework symlinks inside the build dir) ─
 print_section "Deploying Qt dependencies with macdeployqt"
-"$MACDEPLOYQT" "$APP_PATH" -always-overwrite 2>&1 | grep -v "^$" || true
+# macdeployqt sám nenasadí plugin SVG (viz release.yml) — vložit ho předem.
+mkdir -p "$APP_PATH/Contents/PlugIns/imageformats"
+cp "$(brew --prefix)/share/qt/plugins/imageformats/libqsvg.dylib" "$APP_PATH/Contents/PlugIns/imageformats/"
+"$MACDEPLOYQT" "$APP_PATH" -always-overwrite -libpath="$(brew --prefix)/lib" \
+    || print_err "macdeployqt failed"
 print_ok "Qt dependencies deployed"
 
 EXECUTABLE="$APP_PATH/Contents/MacOS/PictureViewer"

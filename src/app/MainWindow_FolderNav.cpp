@@ -190,6 +190,7 @@ void MainWindow::onFolderNavClicked(FolderNavDirection direction)
     // Stejný ověřený vzor jako u přepnutí profilu / mazání — zastavit
     // přehrávané video PŘED opuštěním aktuální složky.
     stopVideoIfPlaying();
+    m_requestedFile.clear();
     loadFolder(fresh.path);
 }
 

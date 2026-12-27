@@ -36,7 +36,8 @@ public:
                            bool ascending = true,
                            bool includeImages = true,
                            bool includeVideos = false,
-                           FileStampIndex *stamps = nullptr) const;
+                           FileStampIndex *stamps = nullptr,
+                           const std::function<bool()> &isCancelled = {}) const;
     // Postupné načítání pro pomalá (síťová) úložiště: výpis složky se čte po
     // dávkách a každá se hned předá onBatch() (v pořadí, v jakém ji úložiště
     // vrací — nesetříděné), takže volající může první soubory ukázat dřív,
@@ -64,10 +65,6 @@ public:
                            bool includePdf = true,
                            bool includeImages = true,
                            bool includeVideos = false) const;
-    bool isSupported(const QFileInfo &fileInfo,
-                     bool includePdf = true,
-                     bool includeImages = true,
-                     bool includeVideos = false) const;
 
 private:
     QStringList m_documentExtensions;

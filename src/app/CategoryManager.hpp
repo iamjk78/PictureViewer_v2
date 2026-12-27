@@ -40,10 +40,10 @@ public:
     bool updateCategory(int categoryId, const QString &newName, const QColor &newColor);
 
     // Přiřadí kategorii obrázku. Ignoruje pokud už má, max 5 na obrázek.
-    void assignCategory(const QString &imagePath, int categoryId);
+    bool assignCategory(const QString &imagePath, int categoryId);
 
     // Odebere kategorii z obrázku
-    void unassignCategory(const QString &imagePath, int categoryId);
+    bool unassignCategory(const QString &imagePath, int categoryId);
 
     // Odebere všechny kategorie z obrázku
     void unassignAll(const QString &imagePath);

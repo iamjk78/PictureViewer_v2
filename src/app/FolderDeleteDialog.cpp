@@ -36,6 +36,9 @@ FolderDeleteConfirmDialog::FolderDeleteConfirmDialog(const QString &folderPath,
     QDialogButtonBox *buttonBox = new QDialogButtonBox(Qt::Horizontal);
     QPushButton *deleteBtn = buttonBox->addButton(tr("Smazat včetně souborů"), QDialogButtonBox::AcceptRole);
     QPushButton *cancelBtn = buttonBox->addButton(tr("Zrušit, nic nemazat"), QDialogButtonBox::RejectRole);
+    deleteBtn->setAutoDefault(false);
+    cancelBtn->setDefault(true);   // Enter nesmí smazat složku
+    cancelBtn->setFocus();
     deleteBtn->setStyleSheet(QStringLiteral("QPushButton { font-weight: bold; }"));
 
     connect(deleteBtn, &QPushButton::clicked, this, [this] {

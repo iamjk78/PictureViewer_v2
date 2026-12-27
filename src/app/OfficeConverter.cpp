@@ -1,6 +1,7 @@
 #include "app/OfficeConverter.hpp"
 
 #include "core/DiagLog.hpp"
+#include "core/TextDocument.hpp"
 
 #include <QFutureWatcher>
 #include <QCoreApplication>
@@ -244,7 +245,7 @@ void OfficeConverter::startProcess(const QString &copy, const QString &script, c
     }
 
     connect(m_process, &QProcess::finished, this, [this](int exitCode, QProcess::ExitStatus status) {
-        const QString error = QString::fromLocal8Bit(m_process->readAllStandardError()).trimmed();
+        const QString error = textdoc::decodeText(m_process->readAllStandardError()).trimmed();
         if (!error.isEmpty()) {
             diag::log(QStringLiteral("Office: %1").arg(error));
         }

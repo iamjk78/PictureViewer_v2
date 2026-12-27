@@ -285,11 +285,12 @@ bool CategoryManager::updateCategory(int categoryId, const QString &newName, con
     return true;
 }
 
-void CategoryManager::assignCategory(const QString &imagePath, int categoryId)
+bool CategoryManager::assignCategory(const QString &imagePath, int categoryId)
 {
     QSqlDatabase db = QSqlDatabase::database(m_connectionName);
     if (!db.isOpen()) {
-        return;
+        m_lastError = QStringLiteral("Databáze štítků není dostupná.");
+        return false;
     }
 
     // Ověřit limit 5 kategorií
@@ -301,7 +302,8 @@ void CategoryManager::assignCategory(const QString &imagePath, int categoryId)
         int count = countQuery.value(0).toInt();
         if (count >= MaxCategoriesPerImage) {
             qWarning() << "Limit 5 kategorií dosažen pro:" << imagePath;
-            return;
+            m_lastError = QStringLiteral("Soubor už má nejvyšší počet štítků.");
+            return false;
         }
     }
 
@@ -316,14 +318,17 @@ void CategoryManager::assignCategory(const QString &imagePath, int categoryId)
     if (!query.exec()) {
         m_lastError = query.lastError().text();
         qWarning() << "Chyba přiřazení kategorie:" << m_lastError;
+        return false;
     }
+    return true;
 }
 
-void CategoryManager::unassignCategory(const QString &imagePath, int categoryId)
+bool CategoryManager::unassignCategory(const QString &imagePath, int categoryId)
 {
     QSqlDatabase db = QSqlDatabase::database(m_connectionName);
     if (!db.isOpen()) {
-        return;
+        m_lastError = QStringLiteral("Databáze štítků není dostupná.");
+        return false;
     }
 
     QSqlQuery query(db);
@@ -332,8 +337,11 @@ void CategoryManager::unassignCategory(const QString &imagePath, int categoryId)
     query.addBindValue(categoryId);
 
     if (!query.exec()) {
-        qWarning() << "Chyba odebrání kategorie:" << query.lastError().text();
+        m_lastError = query.lastError().text();
+        qWarning() << "Chyba odebrání kategorie:" << m_lastError;
+        return false;
     }
+    return true;
 }
 
 void CategoryManager::unassignAll(const QString &imagePath)

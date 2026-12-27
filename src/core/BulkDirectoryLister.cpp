@@ -39,8 +39,9 @@ bool listWithDirIterator(const QString &directory,
         it.next();
         // fileInfo() dělá stat jen tam, kde ho výpis nedodal (Windows ne).
         const QFileInfo info = it.fileInfo();
-        if (!onFile(ListedFile{it.fileName(), info.size(),
-                               info.lastModified().toSecsSinceEpoch()})) {
+        const qint64 mtimeMs = info.lastModified().toMSecsSinceEpoch();
+        if (!onFile(ListedFile{it.fileName(), info.size(), info.lastModified().toSecsSinceEpoch(),
+                               (mtimeMs % 1000) * 1'000'000})) {
             break;
         }
     }
@@ -153,7 +154,8 @@ BulkResult listWithGetattrlistbulk(const QString &directory,
                 continue;   // skryté soubory QDir::Files vynechává také
             }
 
-            ListedFile file{name, static_cast<qint64>(size), static_cast<qint64>(mtime.tv_sec)};
+            ListedFile file{name, static_cast<qint64>(size), static_cast<qint64>(mtime.tv_sec),
+                            static_cast<qint64>(mtime.tv_nsec)};
             if (objType == VLNK) {
                 // Symbolický odkaz: QDir::Files bere odkazy na soubory; údaje
                 // cíle se dohledají zvlášť (vzácné).
@@ -164,6 +166,7 @@ BulkResult listWithGetattrlistbulk(const QString &directory,
                 }
                 file.size = st.st_size;
                 file.mtimeSecs = st.st_mtimespec.tv_sec;
+                file.mtimeNsecs = st.st_mtimespec.tv_nsec;
             } else if (objType != VREG) {
                 continue;
             }

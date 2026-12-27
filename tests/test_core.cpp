@@ -255,6 +255,45 @@ private slots:
                  QStringLiteral("žluťoučký"));
     }
 
+    void textDocument_htmlUsesDeclaredCharset()
+    {
+        const QByteArray latin2("<meta charset=iso-8859-2><p>\xB9\xBB\xBE</p>");
+        QVERIFY(textdoc::decodeHtml(latin2).contains(QStringLiteral("<p>šťž</p>")));
+        QCOMPARE(textdoc::decodeHtml("<meta charset=\"utf-16\">\x9E"),
+                 QStringLiteral("<meta charset=\"utf-16\">ž"));
+        QCOMPARE(textdoc::decodeHtml("\x9E"), QStringLiteral("ž"));
+        // Platné UTF-8 má přednost před chybnou deklarací.
+        QVERIFY(textdoc::decodeHtml("<meta charset=iso-8859-2>\xC5\xA1").endsWith(u'š'));
+    }
+
+    void textDocument_markdownKeepsCodeAndAddresses()
+    {
+        auto limited = [](const QString &text) { return textdoc::limitMarkdownHtml(text, 8); };
+        const QString inlineCode = QStringLiteral("Komentář `<!--` začíná takto.\n\nKonec.");
+        QCOMPARE(limited(inlineCode), inlineCode);
+        const QString fence = QStringLiteral("```html\n<!-- x -->\n<b>y</b>\n```\nza\n");
+        QCOMPARE(limited(fence), fence);
+        // Mnoho „značek“ v kódu: žádná se nesmí ztratit.
+        const QString templates = QStringLiteral("```\n") + QStringLiteral("vector<int> v;\n").repeated(100)
+                                  + QStringLiteral("```\n");
+        QCOMPARE(limited(templates).count(QStringLiteral("int> v;")), 100);
+        const QString people = QStringLiteral("* <jan@example.com>\n").repeated(100);
+        QCOMPARE(limited(people).count(QStringLiteral("jan@example.com")), 100);
+        QVERIFY(limited(QStringLiteral("a <!-- b\n\nkonec")).contains(QStringLiteral("konec")));
+        // Mimo kód omezení platí dál a kód ho nesmí obejít (uvnitř HTML bloku
+        // ``` blok kódu nezačíná).
+        QCOMPARE(limited(QStringLiteral("<ul>").repeated(1000)).count(QStringLiteral("<ul>")), 40);
+        QVERIFY(limited(QStringLiteral("<div>\n```\n") + QStringLiteral("<ul>").repeated(1000))
+                    .count(QStringLiteral("<ul>")) <= 40);
+        QVERIFY(!limited(QStringLiteral("<div>\n```\n") + QStringLiteral("<table><tr><td>").repeated(20))
+                     .contains(QStringLiteral("<table>")));
+        QElapsedTimer timer;
+        timer.start();
+        limited(QStringLiteral("<b>") + QStringLiteral("` `` ``` ").repeated(30000));
+        limited(QStringLiteral("<!-- -->") + QStringLiteral("a.").repeated(100000));
+        QVERIFY(timer.elapsed() < 3000);
+    }
+
     void textDocument_indentsJsonWithoutChangingContent()
     {
         const QString json = QStringLiteral("{\"b\":1.50,\"a\":[\"x, {y}\\\"\",{}],\"c\":[]}");
@@ -299,6 +338,45 @@ private slots:
         QVERIFY(!mail::parseEml("jen nějaký text").has_value());
     }
 
+    void mail_keepsTextAroundInlineAttachments()
+    {
+        auto mixed = [](const QByteArray &parts) {
+            return *mail::parseEml("Subject: x\nContent-Type: multipart/mixed; boundary=A\n\n" + parts
+                                   + "--A--\n");
+        };
+        const QByteArray body = "--A\nContent-Type: text/plain\n\nprvni\n";
+        const QByteArray pdf = "--A\nContent-Type: application/pdf; name=a.pdf\n\nx\n";
+
+        auto message = mixed(body + "--A\nContent-Type: text/html\nContent-Disposition: inline; "
+                                    "filename=report.html\n\n<p>r</p>\n");
+        QCOMPARE(message.plainBody, QStringLiteral("prvni"));
+        QVERIFY(message.htmlBody.isEmpty());
+        QCOMPARE(message.attachments.size(), 1);
+        QCOMPARE(message.attachments.first().name, QStringLiteral("report.html"));
+
+        message = mixed(body + pdf + "--A\nContent-Type: text/plain\n\ndruhy\n");
+        QCOMPARE(message.plainBody, QStringLiteral("prvni\ndruhy"));
+        QCOMPARE(message.attachments.size(), 1);
+
+        // Apple Mail: HTML verze rozdělená přílohou uvnitř multipart/alternative.
+        message = mixed("--A\nContent-Type: multipart/alternative; boundary=B\n\n"
+                        "--B\nContent-Type: text/plain\n\nprosty\n"
+                        "--B\nContent-Type: multipart/mixed; boundary=C\n\n"
+                        "--C\nContent-Type: text/html\n\n<p>1</p>\n"
+                        "--C\nContent-Type: text/html\n\n<p>2</p>\n--C--\n--B--\n");
+        QCOMPARE(message.plainBody, QStringLiteral("prosty"));
+        QCOMPARE(message.htmlBody, QStringLiteral("<p>1</p><p>2</p>"));
+
+        // Jediný text má název: pořád je to zpráva.
+        message = mixed("--A\nContent-Type: text/plain; name=text.txt\n\najo\n");
+        QCOMPARE(message.plainBody, QStringLiteral("ajo"));
+
+        // „=“ bez platného kódu zůstane.
+        message = mixed("--A\nContent-Type: text/plain\nContent-Transfer-Encoding: quoted-printable\n\n"
+                        "x?a=b&c=dz=3D\n");
+        QCOMPARE(message.plainBody, QStringLiteral("x?a=b&c=dz="));
+    }
+
     void mail_parsesOutlookMessage()
     {
         const auto message = mail::parseMsg(makeMsg());
@@ -341,6 +419,8 @@ private slots:
         QCOMPARE(rows.at(0), (QStringList{"a", "b;\"x\"", "c"}));
         QCOMPARE(rows.at(1).at(1), QStringLiteral("dva\nřádky"));
         QCOMPARE(textdoc::parseCsv(text, delimiter, 1).size(), 1);
+        QCOMPARE(textdoc::detectCsvDelimiter("Vypis z uctu\nDatum;Castka\n1.1.;1234,50\n"), QChar(u';'));
+        QCOMPARE(textdoc::detectCsvDelimiter("jen\njeden\nsloupec\n"), QChar(u','));
     }
 
     void imageFormats_pdfDetection()
@@ -473,6 +553,23 @@ private slots:
         QCOMPARE(withoutPdf.size(), 1);   // jen jpg
         QCOMPARE(QFileInfo(withoutPdf.first()).fileName(), QString("photo.jpg"));
     }
+
+#ifndef Q_OS_WIN
+    // Řazení podle data / velikosti dřív ukázalo nečitelnou složku jako prázdnou.
+    void imageCatalog_unreadableFolderIsAnErrorForEverySortKey()
+    {
+        QTemporaryDir dir;
+        const QString sub = dir.filePath("locked");
+        QVERIFY(QDir().mkdir(sub));
+        QVERIFY(QFile::setPermissions(sub, QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        auto restore = qScopeGuard([&] {
+            QFile::setPermissions(sub, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        });
+        for (const SortKey key : {SortKey::Name, SortKey::Date, SortKey::Size}) {
+            QVERIFY_THROWS_EXCEPTION(std::runtime_error, (void)ImageCatalog().loadFolder(sub, true, key));
+        }
+    }
+#endif
 
     void catalog_missingFolderThrows()
     {

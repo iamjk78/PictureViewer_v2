@@ -20,6 +20,7 @@
 #include <QHeaderView>
 #include <QImage>
 #include <QImageReader>
+#include <QRegularExpression>
 #include <QScrollBar>
 #include <QTableWidget>
 #include <QTextDocument>
@@ -50,10 +51,19 @@ constexpr int kDelayMs = 250;
 QString preparedHtml(const QString &html)
 {
     QString result = textdoc::stripScriptsAndStyles(html);
+    // Vložený obrázek by sám vyčerpal limit a text za ním by se neukázal.
+    static const QRegularExpression largeData(QStringLiteral("data:[^\"'\\s>)]{20000,}+"),
+                                              QRegularExpression::CaseInsensitiveOption);
+    result.remove(largeData);
     // Zkrátit dřív, než se text dál zpracovává.
     const bool truncated = result.size() > kMaxHtmlChars;
     if (truncated) {
         result.truncate(kMaxHtmlChars);
+        // Rozříznutá značka by spolkla i upozornění na zkrácení.
+        const qsizetype open = result.lastIndexOf(u'<');
+        if (open > result.lastIndexOf(u'>')) {
+            result.truncate(open);
+        }
     }
     result = textdoc::limitTableNesting(result, kMaxTableDepth);
     if (truncated) {
@@ -81,8 +91,7 @@ QString mailHtml(const mail::MailMessage &message)
     QStringList attachments;
     for (const mail::Attachment &attachment : message.attachments) {
         attachments << QStringLiteral("%1 (%2 kB)")
-                           .arg(attachment.name)
-                           .arg((attachment.size + 1023) / 1024);
+                           .arg(attachment.name, QString::number((attachment.size + 1023) / 1024));
     }
     html += row(DocumentView::tr("Přílohy"), attachments.join(QStringLiteral(", ")));
     html += QStringLiteral("<hr>");
@@ -303,12 +312,13 @@ bool DocumentView::present(const QString &path, const Content &content)
     const QString suffix = info.suffix().toLower();
     const bool isHtml = suffix == QLatin1String("htm") || suffix == QLatin1String("html");
     const QByteArray &data = content.data;
-    const bool truncated = content.truncated;
+    bool truncated = content.truncated;
 
-    QString text = textdoc::decodeText(data);
+    QString text = isHtml ? textdoc::decodeHtml(data) : textdoc::decodeText(data);
     const QString notice = tr("[Zobrazen jen začátek souboru]");
 
     if (suffix == QLatin1String("csv")) {
+        text.replace(QLatin1String("\r\n"), QLatin1String("\n")).replace(u'\r', u'\n');
         const QList<QStringList> rows =
             textdoc::parseCsv(text, textdoc::detectCsvDelimiter(text), kMaxCsvRows + 1);
         const bool moreRows = rows.size() > kMaxCsvRows;
@@ -317,6 +327,7 @@ bool DocumentView::present(const QString &path, const Content &content)
         for (const QStringList &row : rows) {
             columnCount = qMax(columnCount, static_cast<int>(row.size()));
         }
+        const bool moreColumns = columnCount > kMaxCsvColumns;
         columnCount = qMin(columnCount, kMaxCsvColumns);
 
         m_table->setRowCount(rowCount);
@@ -327,9 +338,10 @@ bool DocumentView::present(const QString &path, const Content &content)
                 m_table->setItem(r, c, new QTableWidgetItem(row.at(c)));
             }
         }
-        if (truncated || moreRows) {
+        if (truncated || moreRows || moreColumns) {
             m_table->insertRow(m_table->rowCount());
-            m_table->setItem(m_table->rowCount() - 1, 0, new QTableWidgetItem(notice));
+            m_table->setItem(m_table->rowCount() - 1, 0, new QTableWidgetItem(
+                truncated || moreRows ? notice : tr("[Další sloupce nejsou zobrazeny]")));
         }
         setCurrentWidget(m_table);
         return true;
@@ -337,6 +349,7 @@ bool DocumentView::present(const QString &path, const Content &content)
 
     if (suffix == QLatin1String("json")) {
         text = textdoc::indentJson(text, kMaxTextBytes);
+        truncated = truncated || text.size() >= kMaxTextBytes;
     }
     if (truncated) {
         text += QLatin1String("\n\n") + notice;
@@ -352,7 +365,7 @@ bool DocumentView::present(const QString &path, const Content &content)
             m_text->setPlainText(tr("[Tabulka je příliš velká, zobrazen zdrojový text]") + u"\n\n"
                                  + wrapped);
         } else {
-            m_text->setMarkdown(textdoc::limitTableNesting(wrapped, kMaxTableDepth));
+            m_text->setMarkdown(textdoc::limitMarkdownHtml(wrapped, kMaxTableDepth));
         }
     } else if (isHtml) {
         m_text->setHtml(preparedHtml(text));

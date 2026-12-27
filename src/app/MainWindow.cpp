@@ -204,7 +204,7 @@ MainWindow::MainWindow(QWidget *parent)
                 const QString name = QFileInfo(m_videoPlayer->currentPath()).fileName();
                 m_statusLabel->setText(
                     tr("Video %1 se nepodařilo přehrát. Opakuji pokus %2/%3…")
-                        .arg(shownName(name)).arg(attempt).arg(maxAttempts));
+                        .arg(shownName(name), QString::number(attempt), QString::number(maxAttempts)));
             });
     connect(m_videoPlayer, &VideoPlayer::fullscreenToggleRequested,
             this, &MainWindow::toggleFullscreen);
@@ -213,8 +213,7 @@ MainWindow::MainWindow(QWidget *parent)
                 const QFileInfo fi(meta.path);
                 const double mb = meta.fileSizeBytes / (1024.0 * 1024.0);
                 QString text = tr("Přehrávám: %1   |   %2 MB")
-                    .arg(shownName(fi.fileName()))
-                    .arg(mb, 0, 'f', 1);
+                    .arg(shownName(fi.fileName()), QString::number(mb, 'f', 1));
                 if (meta.resolution.isValid())
                     text += tr("   |   %1×%2")
                         .arg(meta.resolution.width())
@@ -358,6 +357,8 @@ MainWindow::MainWindow(QWidget *parent)
         const QSize currentScreen  = QGuiApplication::primaryScreen()->size();
         if (!savedGeom.isEmpty() && savedScreen == currentScreen) {
             restoreGeometry(savedGeom);
+            // Starší verze uložily i celou obrazovku, ze které by nevedla cesta zpět.
+            setWindowState(windowState() & ~Qt::WindowFullScreen);
         }
     }
     {
@@ -394,6 +395,7 @@ MainWindow::MainWindow(QWidget *parent)
     // viditelnost sekundárních toolbarů jinak, než odpovídá aktuálně
     // načtenému nastavení profilu — naše config hodnoty jsou zdroj pravdy,
     // proto je po restoreState() znovu vynutíme.
+    m_mainToolbar->setVisible(m_uiLayout != UiLayout::Immersive);
     m_favoritesToolbar->setVisible(m_settingsManager->favoritesToolbarVisible());
     m_categoriesToolbar->setVisible(m_settingsManager->categoriesToolbarVisible());
     m_moveToolbar->setVisible(m_settingsManager->moveToolbarVisible());
@@ -522,8 +524,9 @@ void MainWindow::closeEvent(QCloseEvent *event)
     // ji ukládat znovu tady.
 
     // Uložit geometrii okna + stav doků + aktuální rozlišení obrazovky
-    m_settingsManager->setWindowGeometry(saveGeometry());
-    m_settingsManager->setWindowState(saveState());
+    // (v celé obrazovce jsou lišty skryté — platí stav před ní).
+    m_settingsManager->setWindowGeometry(m_isFullscreen ? m_savedGeometryBeforeFullscreen : saveGeometry());
+    m_settingsManager->setWindowState(m_isFullscreen ? m_savedStateBeforeFullscreen : saveState());
     m_settingsManager->setSavedScreenSize(QGuiApplication::primaryScreen()->size());
 
     m_settingsManager->syncToDisk();
@@ -574,21 +577,24 @@ MainWindow::~MainWindow()
 
 void MainWindow::keyPressEvent(QKeyEvent *event)
 {
+    // Písmena platí jen sama: na macOS má ⌘D stejný text jako D a mazalo by.
+    const bool command = event->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier);
+    const QString letter = command ? QString() : event->text().toLower();
     // Klávesy při přehrávání videa zpracovává VideoPlayer::keyPressEvent přímo
     // (má focus nastavený v playFile()). Sem se dostanou jen při prohlížení obrázků.
     if (m_centralStack->currentWidget() == m_videoPlayer) {
         // Mazání a přejmenování fungují i při přehrávání videa
-        if (event->text() == 'd' || event->text() == 'D') {
+        if (letter == QLatin1String("d")) {
             deleteOrMoveCurrentImage();
             event->accept();
             return;
         }
-        if (event->text() == 'r' || event->text() == 'R') {
+        if (letter == QLatin1String("r")) {
             renameCurrentImage();
             event->accept();
             return;
         }
-        if (event->key() == Qt::Key_Delete) {
+        if (event->key() == Qt::Key_Delete && !command) {
             deleteOrMoveCurrentImage();
             event->accept();
             return;
@@ -620,6 +626,11 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
     }
 
     // ── Normal image browsing ────────────────────────────────────────────────
+    if (command && (event->key() == Qt::Key_Space || event->key() == Qt::Key_0
+                    || event->key() == Qt::Key_F || event->key() == Qt::Key_Delete)) {
+        QMainWindow::keyPressEvent(event);
+        return;
+    }
     switch (event->key()) {
     case Qt::Key_Space:
     case Qt::Key_0:
@@ -691,7 +702,7 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
         return;
     default:
         // Handle 'g' and 'G' key for play video (only when images are shown)
-        if (event->text() == 'g' || event->text() == 'G') {
+        if (letter == QLatin1String("g")) {
             if (m_settingsManager->enableImages()) {
                 onPlayVideo();
             }
@@ -699,19 +710,19 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
             return;
         }
         // Handle 's' and 'S' key for slideshow
-        if (event->text() == 's' || event->text() == 'S') {
+        if (letter == QLatin1String("s")) {
             toggleSlideshow();
             event->accept();
             return;
         }
         // Handle 'd' and 'D' key for delete
-        if (event->text() == 'd' || event->text() == 'D') {
+        if (letter == QLatin1String("d")) {
             deleteOrMoveCurrentImage();
             event->accept();
             return;
         }
         // Handle 'r' and 'R' key for rename
-        if (event->text() == 'r' || event->text() == 'R') {
+        if (letter == QLatin1String("r")) {
             renameCurrentImage();
             event->accept();
             return;
@@ -797,6 +808,8 @@ void MainWindow::onRememberLastFolderToggled(bool checked)
     m_settingsManager->setRememberLastFolder(checked);
     if (!checked) {
         m_settingsManager->clearLastFolder();
+    } else if (!m_currentFolder.isEmpty()) {
+        m_settingsManager->setLastFolder(m_currentFolder);
     }
 }
 
@@ -893,6 +906,8 @@ void MainWindow::enterFullscreen()
     // ji vynuceně obnovit.
     m_geometryBeforeFullscreen = geometry();
     m_maximizedBeforeFullscreen = isMaximized();
+    m_savedGeometryBeforeFullscreen = saveGeometry();
+    m_savedStateBeforeFullscreen = saveState();
 
     // Zapamatovat viditelnost PŘED hide() — sekundární toolbary (Oblíbené,
     // Štítky, Přesun, Navigace) se musí po návratu z fullscreenu vrátit do
@@ -934,17 +949,17 @@ void MainWindow::exitFullscreen()
     menuBar()->show();
     // Viditelnost hlavního toolbaru, docků a status baru řídí aktuální rozložení —
     // bezpodmínečné show() by např. v imerzivním režimu vrátilo chrome zpět.
-    const bool videoWasShown = m_centralStack->currentWidget() == m_videoPlayer;
+    QWidget *const shown = m_centralStack->currentWidget();
     applyUiLayout(m_uiLayout);
     // applyUiLayout() panel náhledů ukáže i tomu, kdo ho měl skrytý.
     if (!m_thumbnailDockWasVisible && m_thumbnailDock != nullptr && !m_galleryGridActive) {
         m_thumbnailDock->hide();
     }
-    // Rozložení Galerie přepne střed na mřížku náhledů — hrající video by zmizelo
+    // Rozložení Galerie přepne střed na mřížku náhledů — otevřený soubor by zmizel
     // a hrálo dál neviditelně (se zvukem) a stopVideoIfPlaying() by ho podle
     // viditelného widgetu už nezastavilo.
-    if (videoWasShown && m_centralStack->currentWidget() != m_videoPlayer) {
-        m_centralStack->setCurrentWidget(m_videoPlayer);
+    if (shown != m_thumbnailPanel && m_centralStack->currentWidget() != shown) {
+        m_centralStack->setCurrentWidget(shown);
     }
 
     // applyUiLayout() neřídí sekundární toolbary — vrátit je do stavu
@@ -1012,6 +1027,10 @@ void MainWindow::showNextImage()
 
 void MainWindow::toggleSlideshow()
 {
+    // Klávesa S sem míří i při zakázaném tlačítku (není co promítat).
+    if (!m_slideshowController->isRunning() && !m_toggleSlideshowAction->isEnabled()) {
+        return;
+    }
     m_slideshowController->toggle();
     if (m_slideshowController->isRunning()) {
         m_toggleSlideshowAction->setIcon(QIcon(QStringLiteral(":/icons/icon_stop_slideshow.png")));
@@ -1343,6 +1362,7 @@ void MainWindow::setupMenu()
     cacheMenu->addSeparator();
 
     QAction *cacheEnabledAction = cacheMenu->addAction(tr("Používat diskovou cache"));
+    cacheEnabledAction->setObjectName(QStringLiteral("diskCache"));   // viz switchProfile()
     cacheEnabledAction->setCheckable(true);
     cacheEnabledAction->setChecked(m_settingsManager->thumbnailCacheEnabled());
     connect(cacheEnabledAction, &QAction::toggled, this, [this](bool checked) {
@@ -1465,7 +1485,11 @@ void MainWindow::setupMenu()
     });
     helpMenu->addSeparator();
     helpMenu->addAction(tr("Zkontrolovat aktualizace…"), this, [this] {
-        if (m_updateChecker != nullptr) {
+        if (m_updateProgressDialog) {
+            // Aktualizace se už stahuje.
+            m_updateProgressDialog->show();
+            m_updateProgressDialog->raise();
+        } else if (m_updateChecker != nullptr) {
             m_statusLabel->setText(tr("Kontroluji aktualizace…"));
             m_updateChecker->checkForUpdates(/*silent=*/false);
         }
@@ -1504,6 +1528,18 @@ void MainWindow::setupUpdateChecker()
     connect(m_updateChecker, &UpdateChecker::installFailed,
             this, [this](const QString &error) {
         QMessageBox::warning(this, tr("Aktualizace"), error);
+    });
+
+    connect(m_updateChecker, &UpdateChecker::installerReady, this, [this] {
+        // Na neuložené úpravy se ptát dřív, než instalátor začne aplikaci zavírat.
+        if (confirmDiscardEdits()) {
+            m_updateChecker->launchInstaller();
+        } else {
+            if (m_updateProgressDialog) {
+                m_updateProgressDialog->close();
+            }
+            m_statusLabel->setText(tr("Aktualizace odložena. Spustíte ji znovu z nabídky Nápověda."));
+        }
     });
 
     connect(m_updateChecker, &UpdateChecker::installerStarted, this, [this] {
@@ -1611,7 +1647,8 @@ void MainWindow::onUpdateAvailable(const QString &version, const QString &notes,
 
     connect(m_updateChecker, &UpdateChecker::downloadProgress, progress,
             [progress](qint64 received, qint64 total) {
-                if (total > 0) {
+                // setValue() by skrytý dialog zase otevřelo.
+                if (total > 0 && progress->isVisible()) {
                     progress->setMaximum(100);
                     progress->setValue(
                         static_cast<int>(received * 100 / total));
@@ -1622,6 +1659,7 @@ void MainWindow::onUpdateAvailable(const QString &version, const QString &notes,
     connect(m_updateChecker, &UpdateChecker::installerStarted,
             progress, &QProgressDialog::close);
 
+    progress->show();
     m_updateChecker->downloadAndInstall(installerUrl, checksumsUrl, installerName);
 }
 

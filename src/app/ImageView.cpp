@@ -1,6 +1,7 @@
 #include "app/ImageView.hpp"
 
 #include <cmath>
+#include <numbers>
 
 #include "core/PdfHandler.hpp"
 
@@ -715,9 +716,18 @@ void ImageView::renderPdfPage(int pageIndex)
     const qreal dpr = devicePixelRatioF();
     const int targetWidth = qMax(600, static_cast<int>(viewport()->width() * dpr));
 
-    const QImage image = m_pdfHandler->renderPage(pageIndex, pdfRenderSize(pageIndex, targetWidth));
+    QImage image = m_pdfHandler->renderPage(pageIndex, pdfRenderSize(pageIndex, targetWidth));
     if (image.isNull()) {
-        return;
+        // Poškozená stránka: jinak by zůstal vidět předchozí obsah a listování
+        // by se přes ni nedostalo dál.
+        image = QImage(targetWidth, qRound(targetWidth * std::numbers::sqrt2), QImage::Format_RGB32);
+        image.fill(Qt::white);
+        QPainter painter(&image);
+        QFont font = painter.font();
+        font.setPixelSize(qMax(12, targetWidth / 30));
+        painter.setFont(font);
+        painter.setPen(Qt::darkGray);
+        painter.drawText(image.rect(), Qt::AlignCenter, tr("Tuto stránku nelze zobrazit."));
     }
 
     showImageReset(image);

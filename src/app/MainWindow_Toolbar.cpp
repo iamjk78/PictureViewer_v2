@@ -165,6 +165,10 @@ void MainWindow::setupToolbar()
         sortKeyGroup->addAction(action);
         const int key = entry.key;
         connect(action, &QAction::triggered, this, [this, key] {
+            if (!confirmDiscardEdits()) {
+                syncSortActions();
+                return;
+            }
             m_settingsManager->setSortKey(key);
             reloadCurrentFolder();
             updateSortButtonText();
@@ -188,6 +192,10 @@ void MainWindow::setupToolbar()
         sortOrderGroup->addAction(action);
         const bool asc = entry.asc;
         connect(action, &QAction::triggered, this, [this, asc] {
+            if (!confirmDiscardEdits()) {
+                syncSortActions();
+                return;
+            }
             m_settingsManager->setSortAscending(asc);
             reloadCurrentFolder();
             updateSortButtonText();
@@ -254,6 +262,7 @@ void MainWindow::setupToolbar()
     toolbar->addSeparator();
 
     connect(m_imageView, &ImageView::imageModified, this, [this]() {
+        stopSlideshowIfRunning();   // další snímek by úpravy zahodil
         m_imageModified = true;
         applyActionStates();
     });
@@ -583,6 +592,7 @@ void MainWindow::refreshFavoriteButtons()
         ).arg(colorHex, textColor));
 
         connect(btn, &QPushButton::clicked, this, [this, path] {
+            m_requestedFile.clear();
             loadFolder(path);
         });
 
@@ -698,8 +708,22 @@ void MainWindow::updateFavoritesMenu()
         folderAction->setToolTip(shownName(path));
 
         connect(folderAction, &QAction::triggered, this, [this, path] {
+            m_requestedFile.clear();
             loadFolder(path);
         });
+    }
+}
+
+void MainWindow::syncSortActions()
+{
+    for (QAction *action : m_sortButton->menu()->actions()) {
+        const QString name = action->objectName();
+        const int value = name.section(u':', 1).toInt();
+        if (name.startsWith(QLatin1String("sortKey:"))) {
+            action->setChecked(value == m_settingsManager->sortKey());
+        } else if (name.startsWith(QLatin1String("sortAsc:"))) {
+            action->setChecked((value == 1) == m_settingsManager->sortAscending());
+        }
     }
 }
 
@@ -859,7 +883,8 @@ void MainWindow::onScreenshotCapture()
 
 void MainWindow::onPlayVideo()
 {
-    if (m_imagePaths.isEmpty() || m_currentIndex < 0) {
+    // Snímek obrazovky k souboru na aktuálním indexu nepatří.
+    if (m_imagePaths.isEmpty() || m_currentIndex < 0 || isCapture()) {
         return;
     }
 
@@ -880,6 +905,7 @@ void MainWindow::onPlayVideo()
         return;
     }
 
+    m_kindBeforeVideo = m_contentKind;
     disableImageBrowsing();
     suspendVideoThumbnails();   // dva QMediaPlayery naráz umí na macOS spadnout
     m_centralStack->setCurrentWidget(m_videoPlayer);
@@ -889,6 +915,10 @@ void MainWindow::onPlayVideo()
 
 void MainWindow::onVideoStopped()
 {
+    m_videoSwitchTimer->stop();   // odložené další video by hrálo skryté pod obrázkem
+    if (m_centralStack->currentWidget() != m_videoPlayer) {
+        return;   // video nebylo vidět — obsah v okně (třeba snímek obrazovky) zůstává, čím je
+    }
     m_centralStack->setCurrentWidget(m_imageView);
     enableImageBrowsing();
 
@@ -900,7 +930,7 @@ void MainWindow::onVideoStopped()
         m_currentIndex >= 0 && m_currentIndex < m_imagePaths.size()
         && isVideoFile(QStringLiteral(".") + QFileInfo(m_imagePaths.at(m_currentIndex)).suffix());
     setContentKind(currentIsVideo ? contentstate::ContentKind::Video
-                                  : contentstate::ContentKind::Image);
+                                  : m_kindBeforeVideo);
 
     m_statusLabel->setText(tr("Přehrávání ukončeno."));
     scheduleVideoThumbnailResume();

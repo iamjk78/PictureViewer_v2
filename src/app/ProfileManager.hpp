@@ -27,7 +27,8 @@ public:
     bool renameProfile(const QString &oldName, const QString &newName);
     bool deleteProfile(const QString &name);   // selže pokud je jediný
     bool duplicateProfile(const QString &srcName, const QString &newName);
-    void setActiveProfile(const QString &name);
+    // false = profil už neexistuje.
+    bool setActiveProfile(const QString &name);
 
     // Nastavení spuštění
     StartupMode startupMode() const { return m_startupMode; }

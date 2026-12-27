@@ -36,6 +36,9 @@ public:
     void downloadAndInstall(const QUrl &installerUrl, const QUrl &checksumsUrl,
                             const QString &installerName);
 
+    // Spustí stažený a ověřený instalátor (po installerReady).
+    void launchInstaller();
+
     bool isBusy() const { return m_busy; }
 
     // true pokud je remote (např. "0.16") novější než current (např. "0.15").
@@ -56,6 +59,8 @@ signals:
     void checkFailed(const QString &error, bool silent);
 
     void downloadProgress(qint64 received, qint64 total);
+    // Instalátor je stažený a ověřený — volající ho spustí přes launchInstaller().
+    void installerReady();
     // Instalátor byl spuštěn — volající má ukončit aplikaci.
     void installerStarted();
     void installFailed(const QString &error);
@@ -66,13 +71,13 @@ private:
     void onInstallerFinished(QNetworkReply *reply);
     void drainInstallerReply(QNetworkReply *reply);
     void abortInstallerDownload(const QString &error);
-    void launchInstaller();
 
     // Nastaví bezpečnou redirect policy: povolí jen HTTPS na GitHub hosty.
     QNetworkReply *startGet(const QUrl &url, int timeoutMs);
 
     QNetworkAccessManager *m_nam = nullptr;
     bool m_busy = false;
+    bool m_silentCheck = true;   // ruční kontrola se připojí k běžící tiché
 
     // Kontext probíhající instalace.
     QUrl    m_pendingInstallerUrl;

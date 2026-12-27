@@ -353,7 +353,7 @@ bool MainWindow::performSingleMove(const QString &filePath, const QString &targe
     if (!QFile::exists(filePath)) {
         reason = tr("soubor již neexistuje");
     } else {
-        reason = tr("soubor je stále zamčený — zkuste zavřít video a zkusit znovu");
+        reason = tr("soubor je zamčený, nebo v cíli není místo či oprávnění");
     }
     m_statusLabel->setText(tr("Nepodařilo se přesunout '%1': %2").arg(shownName(fileInfo.fileName()), reason));
     return false;
@@ -371,7 +371,8 @@ bool MainWindow::companionListIsComplete(const QString &file) const
 }
 
 QStringList MainWindow::resolveCompanionSet(const QString &activeFile, const QString &verb,
-                                            bool &cancelled, const CompanionIndex *index)
+                                            bool &cancelled, const CompanionIndex *index,
+                                            QSet<QString> *handled)
 {
     cancelled = false;
     QStringList result;
@@ -391,10 +392,16 @@ QStringList MainWindow::resolveCompanionSet(const QString &activeFile, const QSt
     } else {
         companions = CompanionFinder::findCompanions(activeFile);
     }
+    // Co dávka už vyřídila (nebo uživatel stornoval), se znovu nebere. Ptát se
+    // ale dál, i když z více párů zbyl jediný — uživatel o něm nerozhodl.
+    const bool ambiguous = companions.size() > 1;
+    if (handled != nullptr) {
+        companions.removeIf([handled](const QString &c) { return handled->contains(c); });
+    }
     if (companions.isEmpty()) {
         return result;                       // 0 párů → jen aktivní
     }
-    if (companions.size() == 1) {
+    if (!ambiguous) {
         result.append(companions);           // 1 pár → automaticky bez dotazu
         return result;
     }
@@ -404,7 +411,8 @@ QStringList MainWindow::resolveCompanionSet(const QString &activeFile, const QSt
     for (const QString &c : companions) {
         companionNames.append(QFileInfo(c).fileName());
     }
-    CompanionActionDialog dialog(QFileInfo(activeFile).fileName(), companionNames, verb, this);
+    CompanionActionDialog dialog(QFileInfo(activeFile).fileName(), companionNames, verb,
+                                 /*cancelByDefault=*/verb == tr("smazat"), this);
     dialog.exec();
     switch (dialog.choice()) {
     case CompanionActionDialog::Choice::All:
@@ -414,6 +422,10 @@ QStringList MainWindow::resolveCompanionSet(const QString &activeFile, const QSt
         break;                               // jen aktivní (result už obsahuje)
     case CompanionActionDialog::Choice::Cancel:
         cancelled = true;
+        if (handled != nullptr) {
+            handled->insert(activeFile);
+            handled->unite(QSet<QString>(companions.begin(), companions.end()));
+        }
         result.clear();
         break;
     }
@@ -445,17 +457,24 @@ void MainWindow::onMoveButtonClicked(int moveButtonId)
     }
 
     const QStringList filesToMove = selectedOrCurrentFiles();
+    const QString targetFolder = QFileInfo(button.folder).canonicalFilePath();
+    if (!filesToMove.isEmpty() && !targetFolder.isEmpty()
+        && targetFolder == QFileInfo(QFileInfo(filesToMove.first()).absolutePath()).canonicalFilePath()) {
+        m_statusLabel->setText(tr("Soubory už ve složce '%1' jsou.").arg(button.name));
+        return;
+    }
     if (filesToMove.size() > 1 && !confirmBatchWhileLoading(tr("přesunout"), static_cast<int>(filesToMove.size()))) {
         return;
     }
 
     int movedCount = 0;
-    const int anchorIndex = m_currentIndex;
+    int failedCount = 0;
+    const int anchorIndex = qBound(0, targetIndex(), static_cast<int>(m_imagePaths.size()));   // sken pod dialogem mohl index zneplatnit
     // Soubory před aktuálním, které se přesunou, posouvají index aktuálního —
     // stejně jako u mazání (viz deleteImageToTrash) se musí odečíst, jinak se
     // po hromadném přesunu zobrazí posunutý soubor.
     const QSet<QString> beforeAnchor(m_imagePaths.begin(),
-                                     m_imagePaths.begin() + qMin(anchorIndex, static_cast<int>(m_imagePaths.size())));
+                                     m_imagePaths.begin() + anchorIndex);
     int removedBeforeAnchor = 0;
     bool removedAny = false;
     // Soubor, který už byl přesunut jako pár, přeskočit, pokud je i ve výběru.
@@ -478,15 +497,16 @@ void MainWindow::onMoveButtonClicked(int moveButtonId)
         }
         // Soubor už byl mezitím odebrán (např. jako pár předchozího souboru).
         if (!QFile::exists(activeFile)) {
+            removedAny |= dropMissingFile(activeFile, beforeAnchor, removedBeforeAnchor);
             continue;
         }
 
         bool cancelled = false;
         const QStringList filesInAction = resolveCompanionSet(activeFile, tr("přesunout"), cancelled,
-                                                                  companionIndex ? &*companionIndex : nullptr);
+                                                                  companionIndex ? &*companionIndex : nullptr,
+                                                                  &handled);
         if (cancelled) {
-            handled.insert(activeFile);   // storno pro tento soubor
-            continue;
+            continue;   // storno pro celou sadu
         }
 
         // Vyřeší cílové cesty pro CELOU skupinu (aktivní soubor + páry) najednou —
@@ -499,8 +519,8 @@ void MainWindow::onMoveButtonClicked(int moveButtonId)
         bool abortBatch = false;
         const QStringList targetPaths = resolveGroupTargetPaths(
             filesInAction, button.folder, filesToMove.size() > 1, groupCancelled, abortBatch);
+        handled.unite(QSet<QString>(filesInAction.begin(), filesInAction.end()));
         if (groupCancelled) {
-            handled.insert(activeFile);
             if (abortBatch) {
                 break;
             }
@@ -514,9 +534,14 @@ void MainWindow::onMoveButtonClicked(int moveButtonId)
             // každým pokusem o přesun (video mohlo být auto-přehráno i uvnitř
             // smyčky přechodem na další soubor), jinak by bylo zamčené.
             stopVideoIfPlaying();
-            if (performSingleMove(f, targetPaths.at(i), group)) {
+            if (!QFile::exists(f)) {
+                removedAny |= dropMissingFile(f, beforeAnchor, removedBeforeAnchor);
+                continue;
+            }
+            if (!performSingleMove(f, targetPaths.at(i), group)) {
+                ++failedCount;
+            } else {
                 ++movedCount;
-                handled.insert(f);
                 // Odebrat z UI jen pokud je pár součástí aktuálního seznamu
                 // (pár mimo filtr se jen přesune na disku).
                 const int idx = m_imagePaths.indexOf(f);
@@ -543,8 +568,12 @@ void MainWindow::onMoveButtonClicked(int moveButtonId)
     diag::log(QStringLiteral("přesun do '%1': hotovo — přesunuto %2%3")
                   .arg(button.name).arg(movedCount)
                   .arg(progress.canceled() ? QStringLiteral(", přerušeno uživatelem") : QString()));
-    if (movedCount > 1 || progress.canceled()) {
-        QString message = tr("Přesunuto %1 souborů do '%2'.").arg(movedCount).arg(button.name);
+    // Neúspěch jediného souboru už i s důvodem ohlásil performSingleMove().
+    if (movedCount > 1 || progress.canceled() || (failedCount > 0 && movedCount + failedCount > 1)) {
+        QString message = failedCount > 0
+            ? tr("Přesunuto %1 souborů do '%2', %3 se nepodařilo přesunout.")
+                  .arg(QString::number(movedCount), button.name, QString::number(failedCount))
+            : tr("Přesunuto %1 souborů do '%2'.").arg(QString::number(movedCount), button.name);
         if (progress.canceled()) {
             message += tr(" Přerušeno uživatelem.");
         }
@@ -600,7 +629,9 @@ void MainWindow::undoLastGroup(QList<MoveGroup> &history, const QString &notFoun
             }
             m_imageLoader->invalidate(movedPath);
             m_imageLoader->invalidate(originalPath);
-            anyOriginal = originalPath;
+            if (anyOriginal.isEmpty()) {
+                anyOriginal = originalPath;   // zobrazit hlavní soubor, ne jeho pár
+            }
         } else {
             remaining.append(pair);
             failed.append(QFileInfo(movedPath).fileName());

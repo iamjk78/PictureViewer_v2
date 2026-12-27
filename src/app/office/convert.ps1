@@ -2,6 +2,8 @@
 # Microsoft Office. ASCII only: Windows PowerShell 5.1 reads this file as ANSI.
 param([string]$InputPath, [string]$OutputPath)
 $ErrorActionPreference = 'Stop'
+# Redirected output uses the OEM code page by default; the caller expects UTF-8.
+try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }
 
 $extension = [IO.Path]::GetExtension($InputPath).ToLowerInvariant()
 $app = $null

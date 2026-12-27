@@ -120,15 +120,33 @@ QString decodeText(const QByteArray &data)
     return decodeSingleByte(data, kCp1250High);
 }
 
+namespace {
+
+QRegularExpressionMatch charsetDeclaration(const QByteArray &html)
+{
+    static const QRegularExpression declaration(
+        QStringLiteral("(?:<meta[^>]+charset|<\\?xml[^>]+encoding)\\s*=\\s*[\"']?([\\w.:-]*)"),
+        QRegularExpression::CaseInsensitiveOption);
+    return declaration.match(QString::fromLatin1(html.left(16 * 1024)));
+}
+
+} // namespace
+
 bool declaresCharset(const QByteArray &html)
 {
-    if (QStringConverter::encodingForData(html)) {
-        return true;
+    return QStringConverter::encodingForData(html) || charsetDeclaration(html).hasMatch();
+}
+
+QString decodeHtml(const QByteArray &html)
+{
+    QStringDecoder utf8(QStringConverter::Utf8);
+    const QString text = utf8.decode(html);
+    if (QStringConverter::encodingForData(html) || !utf8.hasError()) {
+        return decodeText(html);
     }
-    static const QRegularExpression declaration(
-        QStringLiteral("<meta[^>]+charset\\s*=|<\\?xml[^>]+encoding\\s*="),
-        QRegularExpression::CaseInsensitiveOption);
-    return declaration.match(QString::fromLatin1(html.left(16 * 1024))).hasMatch();
+    const QByteArray charset = charsetDeclaration(html).captured(1).toLatin1().toLower();
+    // Deklarace je čitelná jako ASCII, takže UTF-16/32 (a po chybě výš ani UTF-8) platit nemůže.
+    return charset.startsWith("utf") ? decodeText(html) : decodeCharset(html, charset);
 }
 
 QChar detectCsvDelimiter(const QString &text)
@@ -136,13 +154,17 @@ QChar detectCsvDelimiter(const QString &text)
     int semicolons = 0;
     int commas = 0;
     int tabs = 0;
+    int lines = 0;
     bool quoted = false;
     for (const QChar c : text) {
         if (c == u'"') {
             quoted = !quoted;
         } else if (!quoted) {
             if (c == u'\n') {
-                break;
+                if (semicolons + commas + tabs > 0 || ++lines >= 20) {
+                    break;
+                }
+                continue;
             }
             semicolons += c == u';';
             commas += c == u',';
@@ -450,6 +472,108 @@ QString limitTableNesting(const QString &html, int maxDepth)
         }
     }
     result += QStringView(input).mid(copied);
+    return result;
+}
+
+QString limitMarkdownHtml(const QString &markdown, int maxDepth)
+{
+    // Adresy v ostrých závorkách nejsou značky; bez závorek zůstanou odkazem.
+    static const QRegularExpression autolink(QStringLiteral(
+        "<((?:https?://|mailto:)[^\\s<>]++|[\\w.+-]++@[\\w.-]++)>"));
+    QString text = markdown;
+    text.replace(autolink, QStringLiteral("\\1"));
+    if (limitTableNesting(text, maxDepth) == text) {
+        return text;
+    }
+
+    // Za každé '<' v ukázkách kódu se vloží neviditelný znak: pro omezovač ani
+    // pro sazbu to pak není značka — ani kdyby tu byl kód rozpoznán chybně.
+    constexpr QChar kGuard(0x2060);
+    const QString guarded = QStringLiteral("<") + kGuard;
+    QString result;
+    QString code;
+    QString paragraph;
+    auto appendCode = [&](QStringView part) {
+        code += part;
+        result += part.toString().replace(u'<', guarded);
+    };
+    auto flushParagraph = [&] {
+        struct Run { qsizetype start; qsizetype length; };
+        QList<Run> runs;
+        for (qsizetype i = 0; i < paragraph.size(); ++i) {
+            if (paragraph.at(i) == u'`') {
+                const qsizetype start = i;
+                while (i < paragraph.size() && paragraph.at(i) == u'`') {
+                    ++i;
+                }
+                runs.append({start, i - start});
+            }
+        }
+        qsizetype copied = 0;
+        for (qsizetype r = 0; r < runs.size(); ++r) {
+            qsizetype end = r + 1;
+            while (end < runs.size() && runs.at(end).length != runs.at(r).length) {
+                ++end;
+            }
+            if (end < runs.size()) {
+                result += QStringView(paragraph).mid(copied, runs.at(r).start - copied);
+                copied = runs.at(end).start;
+                appendCode(QStringView(paragraph).mid(runs.at(r).start, copied - runs.at(r).start));
+                r = end;
+            }
+        }
+        result += QStringView(paragraph).mid(copied);
+        paragraph.clear();
+    };
+
+    static const QRegularExpression fenceStart(
+        QStringLiteral("\\A[ >]*+(?:(?:[-*+]|\\d{1,9}[.)])\\s++)?(```++|~~~++)"));
+    QString fence;             // prázdné = mimo blok kódu
+    bool afterBlank = true;    // odsazený kód začíná jen za prázdným řádkem
+    for (qsizetype start = 0; start < text.size();) {
+        qsizetype end = text.indexOf(u'\n', start);
+        end = end < 0 ? text.size() : end + 1;
+        const QStringView line = QStringView(text).mid(start, end - start);
+        start = end;
+        const QRegularExpressionMatch match = fenceStart.matchView(line);
+        if (!fence.isEmpty()) {
+            appendCode(line);
+            if (match.hasMatch() && match.capturedView(1).startsWith(fence)
+                && line.mid(match.capturedEnd()).trimmed().isEmpty()) {
+                fence.clear();
+            }
+        } else if (match.hasMatch()
+                   && !(match.capturedView(1).startsWith(u'`')
+                        && line.mid(match.capturedEnd()).contains(u'`'))) {
+            flushParagraph();
+            fence = match.captured(1);
+            appendCode(line);
+        } else if (line.trimmed().isEmpty()) {
+            flushParagraph();
+            result += line;
+            afterBlank = true;
+            continue;
+        } else if (afterBlank && (line.startsWith(QLatin1String("    ")) || line.startsWith(u'\t'))) {
+            appendCode(line);
+            continue;   // další odsazený řádek je pořád kód
+        } else {
+            paragraph += line;
+        }
+        afterBlank = false;
+    }
+    flushParagraph();
+
+    // Neuzavřený komentář by jinak smazal zbytek dokumentu.
+    const qsizetype open = result.lastIndexOf(QLatin1String("<!--"));
+    if (open >= 0 && result.indexOf(QLatin1String("-->"), open) < 0) {
+        result.insert(open + 1, kGuard);
+    }
+    result = limitTableNesting(result, maxDepth);
+    // Kód s hrstkou značek nemůže sazbu zdržet ani po chybném rozpoznání — značka
+    // se odstraní, aby se text dal z náhledu kopírovat beze změny.
+    if (code.count(u'<') <= 40 && !code.contains(QLatin1String("<t"), Qt::CaseInsensitive)) {
+        result.replace(guarded, QStringLiteral("<"));
+    }
     return result;
 }
 

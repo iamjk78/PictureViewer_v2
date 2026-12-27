@@ -219,9 +219,9 @@ void MainWindow::onCategoryButtonToggled(int categoryId)
         }
     }
 
+    bool stored = true;
     if (isAssigned) {
-        m_categoryManager->unassignCategory(imagePath, categoryId);
-        btn->setChecked(false);
+        stored = m_categoryManager->unassignCategory(imagePath, categoryId);
     } else {
         if (currentCategories.size() >= 5) {
             QMessageBox::warning(this, tr("Upozornění"),
@@ -229,11 +229,16 @@ void MainWindow::onCategoryButtonToggled(int categoryId)
             btn->setChecked(false);
             return;
         }
-        m_categoryManager->assignCategory(imagePath, categoryId);
-        btn->setChecked(true);
+        stored = m_categoryManager->assignCategory(imagePath, categoryId);
     }
 
+    updateCategoryButtonStates();   // podle databáze, ne podle kliknutí
     updateStatus(imagePath);
+    if (!stored) {
+        QMessageBox::warning(this, tr("Chyba"),
+            tr("Změnu štítku se nepodařilo uložit:\n%1").arg(m_categoryManager->lastError()));
+        refreshCategoryButtons();
+    }
 
     if (m_categoriesToolbar->isVisible()) {
         updateCategoryFilterButtons();
@@ -359,6 +364,12 @@ void MainWindow::updateCategoryFilterButtons()
 
 void MainWindow::onCategoryFilterToggled(int categoryId)
 {
+    if (!confirmDiscardEdits()) {
+        if (QPushButton *btn = m_categoryFilterButtons.value(categoryId)) {
+            btn->setChecked(m_categoryFilterIds.contains(categoryId));
+        }
+        return;
+    }
     if (m_categoryFilterIds.contains(categoryId)) {
         m_categoryFilterIds.removeAll(categoryId);
     } else {
@@ -370,6 +381,9 @@ void MainWindow::onCategoryFilterToggled(int categoryId)
 
 void MainWindow::clearFilters()
 {
+    if (!confirmDiscardEdits()) {
+        return;
+    }
     m_categoryFilterIds.clear();
 
     for (QPushButton *btn : m_categoryFilterButtons) {
@@ -508,6 +522,10 @@ void MainWindow::onCategoryDelete(int categoryId)
 
     if (m_currentIndex >= 0 && m_currentIndex < m_imagePaths.size()) {
         updateCategoryButtonStates();
+    }
+    // Filtr podle smazaného štítku by skryl každý soubor a neměl by tlačítko.
+    if (m_categoryFilterIds.removeAll(categoryId) > 0) {
+        onCategoryFilterChanged();
     }
 }
 

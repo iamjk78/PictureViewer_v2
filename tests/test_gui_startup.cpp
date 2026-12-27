@@ -32,6 +32,12 @@
 #include <QPdfWriter>
 #include <QRandomGenerator>
 #include <QAbstractButton>
+#include <QCheckBox>
+#include <QDockWidget>
+#include <QDropEvent>
+#include <QKeyEvent>
+#include <QMimeData>
+#include <QToolBar>
 #include <QComboBox>
 #include <QPushButton>
 #include <QSlider>
@@ -61,9 +67,14 @@
 #include "app/OfficeConverter.hpp"
 #include "app/ImageLoader.hpp"
 #include "app/ImageView.hpp"
+#include "app/FolderDeleteDialog.hpp"
 #include "app/MainWindow.hpp"
+#include "app/MoveDialogs.hpp"
+#include "app/ProfileManager.hpp"
+#include "app/SettingsManager.hpp"
 #include "app/ResizeDialog.hpp"
 #include "app/ThumbnailPanel.hpp"
+#include "app/VideoPlayer.hpp"
 #ifdef Q_OS_MACOS
 #include "app/WebPreviewView.hpp"
 #endif
@@ -207,6 +218,56 @@ void writeConfigForBatch(bool companions)
     s.setValue("Sort/key", 0);
     s.setValue("Sort/ascending", true);
     s.sync();
+}
+
+// Za chvíli klikne v jakémkoli otevřeném dialogu na tlačítko s daným textem.
+void clickDialogButtonSoon(const QString &text, int delayMs)
+{
+    QTimer::singleShot(delayMs, [text] {
+        for (QWidget *w : QApplication::topLevelWidgets()) {
+            if (auto *dialog = qobject_cast<QDialog *>(w); dialog && dialog->isVisible()) {
+                for (auto *b : dialog->findChildren<QAbstractButton *>()) {
+                    if (b->text() == text) {
+                        b->click();
+                        return;
+                    }
+                }
+            }
+        }
+        QFAIL(qPrintable(QStringLiteral("chybí tlačítko ") + text));
+    });
+}
+
+void saveColor(const QString &path, Qt::GlobalColor color, const QSize &size = QSize(64, 64))
+{
+    QImage image(size, QImage::Format_RGB32);
+    image.fill(color);
+    QVERIFY(image.save(path));
+}
+
+void writeDummy(const QString &path)
+{
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("x");
+}
+
+QAction *actionByToolTip(const QWidget &window, const QString &text)
+{
+    for (QAction *action : window.findChildren<QAction *>()) {
+        if (action->toolTip().contains(text)) {
+            return action;
+        }
+    }
+    return nullptr;
+}
+
+void setProfileValue(const QString &profile, const QString &key, const QVariant &value)
+{
+    const QString path = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+                         + "/profiles/" + profile + "/config.ini";
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSettings(path, QSettings::IniFormat).setValue(key, value);
 }
 
 int loadedThumbnails(const ThumbnailPanel &panel)
@@ -1820,6 +1881,146 @@ private slots:
         QVERIFY(window.isVisible());
     }
 
+    // Dvě rychlá přepnutí složky a Esc: seznam zůstal z první, tak musí zůstat
+    // i aktuální složka — jinak by F5 a mazání složky pracovaly s jinou.
+    void scan_cancelAfterTwoQuickSwitchesReturnsToTheShownFolder()
+    {
+        writeConfigForRestore(QString(), false);
+        QTemporaryDir root;
+        for (const QString name : {"A", "B", "C"}) {
+            QVERIFY(QDir(root.path()).mkdir(name));
+        }
+        makeImages(root.filePath("A"), 3);
+        makeImages(root.filePath("B"), 4);
+        makeImages(root.filePath("C"), 5);
+        MainWindow window;
+        window.show();
+        window.openFile(root.filePath("A/img_1.jpg"));
+        auto *panel = window.findChild<ThumbnailPanel *>();
+        QTRY_COMPARE(panel->count(), 3);
+        QTest::qWait(300);
+
+        for (const QString name : {"B", "C"}) {
+            QMimeData mime;
+            mime.setUrls({QUrl::fromLocalFile(root.filePath(name))});
+            QDropEvent drop(QPointF(5, 5), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(&window, &drop);
+        }
+        QTest::keyClick(&window, Qt::Key_Escape);
+        QVERIFY(statusMentions(window, QStringLiteral("zrušeno")) || panel->count() == 3);
+        QTest::keyClick(&window, Qt::Key_F5);
+        QTest::qWait(500);
+        QCOMPARE(panel->count(), 3);
+        window.close();
+    }
+
+    // Nečitelné PDF nesmí zastavit listování ani nechat na ploše předchozí obrázek.
+    void brokenPdf_doesNotBlockBrowsing()
+    {
+        writeConfigForBatch(false);
+        QTemporaryDir dir;
+        saveColor(dir.filePath("a.jpg"), Qt::red);
+        saveColor(dir.filePath("b.jpg"), Qt::green);
+        writeDummy(dir.filePath("c.pdf"));
+        saveColor(dir.filePath("d.jpg"), Qt::blue);
+        MainWindow window;
+        window.show();
+        window.openFile(dir.filePath("b.jpg"));
+        auto *panel = window.findChild<ThumbnailPanel *>();
+        auto *view = window.findChild<ImageView *>();
+        QTRY_COMPARE(panel->count(), 4);
+        QTRY_COMPARE(panel->currentRow(), 1);
+        QTest::qWait(300);
+        QTest::keyClick(&window, Qt::Key_Right);
+        QCOMPARE(panel->currentRow(), 2);
+        QVERIFY(view->displayedImage().isNull());
+        QTest::qWait(200);
+        QVERIFY(statusMentions(window, "Nepodařilo se načíst"));
+        QTest::keyClick(&window, Qt::Key_Right);
+        QCOMPARE(panel->currentRow(), 3);
+        window.close();
+    }
+
+    // Výsledek hromadné operace nesmí hned přepsat metadata dalšího souboru.
+    void status_batchResultStaysVisible()
+    {
+        writeConfigForDelete();
+        QTemporaryDir dir;
+        makeImages(dir.path(), 5);
+        MainWindow window;
+        window.show();
+        window.openFile(dir.filePath("img_1.jpg"));
+        auto *panel = window.findChild<ThumbnailPanel *>();
+        QTRY_COMPARE(panel->count(), 5);
+        QTest::qWait(300);
+        panel->item(0)->setSelected(true);
+        panel->item(1)->setSelected(true);
+        QTest::keyClick(&window, Qt::Key_D);
+        QTest::qWait(400);
+        QVERIFY(statusMentions(window, "Přesunuto do Delete 2"));
+        window.close();
+    }
+
+    // Úprava provedená během F5 na pomalém úložišti se nesmí zahodit.
+    void scan_editMadeDuringReloadSurvives()
+    {
+        writeConfigForBatch(false);
+        QTemporaryDir dir;
+        saveColor(dir.filePath("a.png"), Qt::red, QSize(80, 40));
+        saveColor(dir.filePath("b.png"), Qt::red, QSize(80, 40));
+        MainWindow window;
+        window.show();
+        window.openFile(dir.filePath("a.png"));
+        auto *view = window.findChild<ImageView *>();
+        auto *panel = window.findChild<ThumbnailPanel *>();
+        QTRY_COMPARE(panel->count(), 2);
+        QTRY_COMPARE(view->displayedImage().size(), QSize(80, 40));
+        QTest::qWait(300);
+        actionByToolTip(window, "Znovu načíst složku")->trigger();
+        view->rotateLeft();
+        QTest::qWait(500);
+        QCOMPARE(view->displayedImage().size(), QSize(40, 80));
+        QCOMPARE(panel->currentRow(), 0);
+        clickMessageBoxButtonSoon("&Yes", 200);
+        window.close();
+    }
+
+    // Esc během krátké prodlevy před dalším videem: nic nesmí začít hrát skrytě.
+    void video_escapeBeforeTheNextOneStartsReallyStops()
+    {
+        writeConfigForBatch(false);
+        QTemporaryDir dir;
+        writeDummy(dir.filePath("1.mp4"));
+        writeDummy(dir.filePath("2.mp4"));
+        MainWindow window;
+        window.show();
+        window.openFile(dir.filePath("1.mp4"));
+        QTRY_COMPARE(window.findChild<ThumbnailPanel *>()->count(), 2);
+        QTest::qWait(50);
+        auto *player = window.findChild<VideoPlayer *>();
+        QMetaObject::invokeMethod(&window, "showNextImage", Qt::DirectConnection);
+        player->stopPlayback();
+        QSignalSpy retries(player, &VideoPlayer::playbackRetryStarted);
+        QSignalSpy errors(player, &VideoPlayer::playbackError);
+        QTest::qWait(500);
+        QCOMPARE(retries.count() + errors.count(), 0);   // o přehrání se nic nepokusilo
+        window.close();
+    }
+
+    void thumbnails_renameWhileGeneratingIsRetried()
+    {
+        QTemporaryDir dir;
+        saveColor(dir.filePath("a.png"), Qt::red);
+        ThumbnailPanel panel;
+        panel.resize(300, 400);
+        panel.show();
+        panel.loadImages({dir.filePath("a.png")});
+        QTest::qWait(0);
+        QVERIFY(QFile::rename(dir.filePath("a.png"), dir.filePath("b.png")));
+        panel.updateImagePath(dir.filePath("a.png"), dir.filePath("b.png"));
+        QTRY_VERIFY_WITH_TIMEOUT(!panel.iconAt(0).isNull(), 5000);
+    }
+
     void scan_appendImagesKeepsWhatWasAlreadyThere()
     {
         QTemporaryDir dir;
@@ -1889,6 +2090,307 @@ private slots:
         QVERIFY(QFile::exists(QDir(dir.path()).filePath("z_4.mp4")));
         QVERIFY(QFile::exists(QDir(dir.path()).filePath("z_4.jpg")));
         window.close();
+    }
+
+    // „Uložit jako“ uloží obrázek, nad kterým se otevřelo — ne ten, který mezitím
+    // pod dialogem zobrazilo něco jiného.
+    void saveAs_savesThePictureItWasOpenedOn()
+    {
+        writeConfigForBatch(false);
+        QTemporaryDir dir;
+        saveColor(dir.filePath("a.png"), Qt::blue);
+        saveColor(dir.filePath("b.png"), Qt::red);
+        MainWindow window;
+        window.show();
+        window.openFile(dir.filePath("a.png"));
+        auto *panel = window.findChild<ThumbnailPanel *>();
+        QTRY_COMPARE(panel->count(), 2);
+        QAction *saveAs = actionByToolTip(window, QStringLiteral("Uložit jako nový soubor"));
+        QTRY_VERIFY(saveAs->isEnabled());
+        QTest::qWait(200);
+        QTimer::singleShot(200, &window, [&window] {
+            QMetaObject::invokeMethod(&window, "showNextImage", Qt::DirectConnection);
+        });
+        clickDialogButtonSoon(QStringLiteral("Stejné umístění jako originál"), 700);
+        saveAs->trigger();
+        const QImage saved(dir.filePath("a.jpg"));
+        QVERIFY(!saved.isNull());
+        QVERIFY(saved.pixelColor(5, 5).blue() > 200);
+        window.close();
+    }
+
+    // Storno platí pro celou sadu, i když jsou páry také označené.
+    void batch_cancelledSetStaysWhole()
+    {
+        writeConfigForBatch(true);
+        QTemporaryDir dir;
+        saveColor(dir.filePath("IMG.jpg"), Qt::blue);
+        writeDummy(dir.filePath("IMG.mov"));
+        writeDummy(dir.filePath("IMG.mp4"));
+        saveColor(dir.filePath("z.jpg"), Qt::red);
+        MainWindow window;
+        window.show();
+        window.openFile(dir.filePath("z.jpg"));
+        auto *panel = window.findChild<ThumbnailPanel *>();
+        QTRY_COMPARE(panel->count(), 4);
+        QTest::qWait(300);
+        panel->clearSelection();
+        for (int i = 0; i < 3; ++i) {
+            panel->item(i)->setSelected(true);
+        }
+        clickDialogButtonSoon(QStringLiteral("Storno"), 300);
+        QTest::keyClick(panel, Qt::Key_D);
+        QTest::qWait(200);
+        QCOMPARE(QDir(dir.path()).entryList(QDir::Files).size(), 4);
+        window.close();
+    }
+
+    // Už přesunutý pár se nesmí hlásit jako kolize jména.
+    void batch_movedPairIsNotTakenAgain()
+    {
+        writeConfigForBatch(true);
+        QTemporaryDir dir;
+        saveColor(dir.filePath("IMG.jpg"), Qt::blue);
+        writeDummy(dir.filePath("IMG.mov"));
+        saveColor(dir.filePath("IMG.png"), Qt::blue);
+        saveColor(dir.filePath("z.jpg"), Qt::red);
+        MainWindow window;
+        window.show();
+        window.openFile(dir.filePath("z.jpg"));
+        auto *panel = window.findChild<ThumbnailPanel *>();
+        QTRY_COMPARE(panel->count(), 4);
+        QTest::qWait(300);
+        panel->clearSelection();
+        for (int i = 0; i < 3; ++i) {
+            panel->item(i)->setSelected(true);
+        }
+        QTest::keyClick(panel, Qt::Key_D);
+        QTest::qWait(200);
+        QCOMPARE(QDir(dir.filePath("Delete")).entryList(QDir::Files, QDir::Name),
+                 (QStringList{"IMG.jpg", "IMG.mov", "IMG.png"}));
+        window.close();
+    }
+
+    // Sken prázdné složky doběhne pod potvrzovacím dialogem (dřív pád).
+    void delete_survivesScanFinishingUnderTheDialog()
+    {
+        writeConfigForDelete();
+        setProfileValue("Výchozí", "FileHandling/ask_confirmation_delete", true);
+        QTemporaryDir dir;
+        QTemporaryDir empty;
+        makeImages(dir.path(), 3);
+        MainWindow window;
+        window.show();
+        window.openFile(dir.filePath("img_1.jpg"));
+        auto *panel = window.findChild<ThumbnailPanel *>();
+        QTRY_COMPARE(panel->count(), 3);
+        QTest::qWait(300);
+        QMimeData mime;
+        mime.setUrls({QUrl::fromLocalFile(empty.path())});
+        QDropEvent drop(QPointF(5, 5), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&window, &drop);
+        clickMessageBoxButtonSoon(QStringLiteral("&Yes"), 500);
+        QTest::keyClick(&window, Qt::Key_D);
+        QTest::qWait(100);
+        QVERIFY(window.isVisible());
+        window.close();
+    }
+
+    // Mazání z mřížky Galerie: maže zvýrazněný soubor a v mřížce zůstane.
+    void gallery_deleteStaysInTheGrid()
+    {
+        writeConfigForDelete();
+        setProfileValue("Výchozí", "UI/layout", "gallery");
+        QTemporaryDir dir;
+        makeImages(dir.path(), 6);
+        MainWindow window;
+        window.show();
+        window.openFile(dir.filePath("img_1.jpg"));
+        auto *panel = window.findChild<ThumbnailPanel *>();
+        QTRY_COMPARE(panel->count(), 6);
+        QTest::qWait(300);
+        auto *stack = qobject_cast<QStackedWidget *>(panel->parentWidget());
+        QVERIFY(stack != nullptr);
+        QTest::keyClick(&window, Qt::Key_Escape);   // z obrázku do mřížky
+        QCOMPARE(stack->currentWidget(), panel);
+        panel->setCurrentRow(4);
+        QTest::keyClick(&window, Qt::Key_D);
+        QTest::qWait(200);
+        QCOMPARE(jpgNames(dir.filePath("Delete")), QStringList{"img_5.jpg"});
+        QCOMPARE(stack->currentWidget(), panel);
+        QCOMPARE(panel->currentRow(), 4);
+        window.close();
+    }
+
+    // ⌘D / Ctrl+D není D.
+    void keys_lettersWithModifiersDoNothing()
+    {
+        writeConfigForDelete();
+        QTemporaryDir dir;
+        makeImages(dir.path(), 2);
+        MainWindow window;
+        window.show();
+        window.openFile(dir.filePath("img_1.jpg"));
+        QTRY_COMPARE(window.findChild<ThumbnailPanel *>()->count(), 2);
+        QTest::qWait(200);
+        for (const auto modifier : {Qt::ControlModifier, Qt::MetaModifier, Qt::AltModifier}) {
+            QKeyEvent press(QEvent::KeyPress, Qt::Key_D, modifier, QStringLiteral("d"));
+            QCoreApplication::sendEvent(&window, &press);
+        }
+        QCOMPARE(jpgNames(dir.path()).size(), 2);
+        window.close();
+    }
+
+    // Video puštěné nad snímkem obrazovky by z něj po návratu udělalo „obrázek“
+    // a Uložit by přepsalo cizí originál.
+    void capture_videoCannotTurnItIntoTheOriginal()
+    {
+        writeConfigForBatch(false);
+        QTemporaryDir dir;
+        saveColor(dir.filePath("a.png"), Qt::blue);
+        writeDummy(dir.filePath("a.mp4"));
+        MainWindow window;
+        window.show();
+        window.openFile(dir.filePath("a.png"));
+        auto *view = window.findChild<ImageView *>();
+        QTRY_COMPARE(view->displayedImage().size(), QSize(64, 64));
+        QTest::qWait(300);
+        QImage capture(50, 40, QImage::Format_RGB32);
+        capture.fill(Qt::red);
+        view->setImage(capture);
+        emit view->imageModified();
+        emit view->detachedFromSourceFile();
+        QAction *save = actionByToolTip(window, QStringLiteral("přepsat originál"));
+        QVERIFY(!save->isEnabled());
+        QTest::keyClick(&window, Qt::Key_G);
+        QTest::qWait(100);
+        QCOMPARE(window.findChild<QStackedWidget *>()->currentWidget(), view);
+        window.findChild<VideoPlayer *>()->stopPlayback();
+        QVERIFY(!save->isEnabled());
+        emit view->detachedFromSourceFile();
+        clickMessageBoxButtonSoon(QStringLiteral("&Yes"), 200);
+        window.close();
+    }
+
+    void fullscreen_quittingKeepsTheNormalLayout()
+    {
+        {
+            MainWindow window;
+            window.show();
+            QTest::qWait(100);
+            QTest::keyClick(&window, Qt::Key_F);
+            QTRY_VERIFY(window.isFullScreen());
+            window.close();
+        }
+        MainWindow window;
+        window.show();
+        QTest::qWait(100);
+        QVERIFY(!window.isFullScreen());
+        QVERIFY(window.findChild<QToolBar *>("mainToolbar")->isVisible());
+        QVERIFY(window.findChild<QDockWidget *>("thumbnailDock")->isVisible());
+        window.close();
+    }
+
+    void profiles_switchUpdatesOptionsAndRefusesDeletedOnes()
+    {
+        const QString config = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+        QDir().mkpath(config);
+        {
+            QSettings profiles(config + "/profiles.ini", QSettings::IniFormat);
+            profiles.setValue("Profiles/names", QStringList{"A", "B", "C"});
+            profiles.setValue("General/active", "A");
+        }
+        // Smazání souboru nestačí — QSettings si ho v rámci procesu pamatuje.
+        auto forgetProfiles = qScopeGuard([config] {
+            QSettings(config + "/profiles.ini", QSettings::IniFormat).clear();
+        });
+        setProfileValue("A", "View/shrink_to_fit_enabled", true);
+        setProfileValue("B", "View/shrink_to_fit_enabled", false);
+        setProfileValue("C", "View/shrink_to_fit_enabled", true);
+        MainWindow window;
+        window.show();
+        auto trigger = [&window](const QString &name) {
+            for (QAction *action : window.findChildren<QAction *>()) {
+                if (action->text() == name) {
+                    action->trigger();
+                    return;
+                }
+            }
+            QFAIL("chybí profil v nabídce");
+        };
+        auto *shrink = window.findChildren<QCheckBox *>().first();
+        QVERIFY(shrink->isChecked());
+        trigger("B");
+        QVERIFY(!shrink->isChecked());
+
+        QVERIFY(ProfileManager(config).deleteProfile("C"));   // jiné okno aplikace
+        trigger("C");
+        QVERIFY(!QFile::exists(config + "/profiles/C"));
+        QVERIFY(statusMentions(window, "už neexistuje"));
+        window.close();
+    }
+
+    void favourites_twoInstancesKeepBothFolders()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("config.ini");
+        SettingsManager first(path);
+        SettingsManager second(path);
+        first.favoriteFolders();
+        second.favoriteFolders();
+        QVERIFY(first.addFavoriteFolder("/one", "#111111"));
+        QVERIFY(second.addFavoriteFolder("/two", "#222222"));
+        SettingsManager check(path);
+        QCOMPARE(check.favoriteFolders(), (QStringList{"/one", "/two"}));
+        QCOMPARE(check.favoriteFolderColors(), (QStringList{"#111111", "#222222"}));
+    }
+
+    void folderDeleteDialog_enterDoesNotDelete()
+    {
+        FolderDeleteConfirmDialog dialog("/x", {"a.jpg"});
+        dialog.show();
+        QTest::keyClick(&dialog, Qt::Key_Return);
+        QVERIFY(!dialog.isVisible());
+        QVERIFY(!dialog.confirmed());
+        CompanionActionDialog companions("a.jpg", {"a.mov", "a.mp4"}, "smazat", /*cancelByDefault=*/true);
+        companions.show();
+        QTest::keyClick(&companions, Qt::Key_Return);
+        QCOMPARE(companions.choice(), CompanionActionDialog::Choice::Cancel);
+    }
+
+    // Poškozená stránka PDF nesmí zastavit listování.
+    void pdf_brokenPageDoesNotBlockPaging()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("broken.pdf");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QByteArray pdf("%PDF-1.4\n");
+        QList<qsizetype> offsets;
+        for (const char *object : {"<</Type/Catalog/Pages 2 0 R>>",
+                                   "<</Type/Pages/Count 3/Kids[3 0 R 9 0 R 4 0 R]>>",
+                                   "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>",
+                                   "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>"}) {
+            offsets.append(pdf.size());
+            pdf += QByteArray::number(offsets.size()) + " 0 obj" + object + "endobj\n";
+        }
+        const qsizetype xref = pdf.size();
+        pdf += "xref\n0 5\n0000000000 65535 f \n";
+        for (const qsizetype offset : offsets) {
+            pdf += QByteArray::number(offset).rightJustified(10, '0') + " 00000 n \n";
+        }
+        pdf += "trailer<</Size 5/Root 1 0 R>>\nstartxref\n" + QByteArray::number(xref) + "\n%%EOF";
+        file.write(pdf);
+        file.close();
+
+        ImageView view;
+        view.resize(400, 400);
+        QVERIFY(view.loadPdf(path));
+        QCOMPARE(view.pdfPageCount(), 3);
+        QVERIFY(view.nextPage());
+        QCOMPARE(view.currentPdfPage(), 1);
+        QVERIFY(view.nextPage());
+        QCOMPARE(view.currentPdfPage(), 2);
     }
 
     void batch_cancelStopsTheOperationHalfway()
@@ -2001,5 +2503,13 @@ private slots:
     }
 };
 
-QTEST_MAIN(TestGuiStartup)
+// Vlastní main místo QTEST_MAIN: aplikace s argumentem neobnovuje poslední složku
+// (čeká soubor z Finderu), takže test spuštěný jménem by se choval jinak.
+int main(int argc, char *argv[])
+{
+    int appArgc = 1;
+    QApplication app(appArgc, argv);
+    TestGuiStartup test;
+    return QTest::qExec(&test, argc, argv);
+}
 #include "test_gui_startup.moc"

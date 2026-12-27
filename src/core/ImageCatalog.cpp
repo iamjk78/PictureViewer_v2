@@ -9,9 +9,9 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
-#include <QFileInfoList>
 #include <QString>
 #include <algorithm>
+#include <utility>
 
 #include <stdexcept>
 
@@ -20,83 +20,68 @@ namespace pictureviewer {
 QStringList ImageCatalog::loadFolder(const QString &folderPath, bool includePdf,
                                      SortKey sortKey, bool ascending,
                                      bool includeImages, bool includeVideos,
-                                     FileStampIndex *stamps) const
+                                     FileStampIndex *stamps,
+                                     const std::function<bool()> &isCancelled) const
 {
     const QDir directory(folderPath);
     if (!directory.exists()) {
         throw std::runtime_error(QString("Cesta není složka: %1").arg(folderPath).toStdString());
     }
 
-    // Bez řazení přes QDir — třídíme níže sami podle zvoleného kritéria.
-    const QFileInfoList entries = directory.entryInfoList(
-        QDir::Files | QDir::NoDotAndDotDot
-    );
-
-    // Pracujeme s QFileInfo, ať pro řazení podle data/velikosti nečteme stat
-    // v komparátoru opakovaně.
-    QFileInfoList supported;
-    supported.reserve(entries.size());
-    for (const QFileInfo &entry : entries) {
-        if (!isSupported(entry, includePdf, includeImages, includeVideos)) {
-            continue;
+    // Velikost i čas změny dodá výpis; chybu a zrušení hlásí stejně jako
+    // loadFolderStreaming().
+    QList<ListedFile> supported;
+    bool cancelled = false;
+    const bool listed = listFilesBulk(directory.absolutePath(), [&](const ListedFile &file) {
+        if (isCancelled && isCancelled()) {
+            cancelled = true;
+            return false;
         }
-        supported.append(entry);
-        if (stamps != nullptr) {
-            stamps->set(entry.absoluteFilePath(),
-                        {entry.lastModified().toSecsSinceEpoch(), entry.size()});
+        if (isSupportedSuffix(QFileInfo(file.name).suffix(), includePdf, includeImages, includeVideos)) {
+            supported.append(file);
+            if (stamps != nullptr) {
+                stamps->set(directory.absoluteFilePath(file.name), {file.mtimeSecs, file.size});
+            }
         }
+        return true;
+    });
+    if (cancelled) {
+        return {};
+    }
+    if (!listed) {
+        throw std::runtime_error(
+            QString("Složku se nepodařilo přečíst: %1").arg(folderPath).toStdString());
     }
 
     // Přirozené locale-aware řazení (sdílený collator — viz core/Collation.hpp).
     const QCollator collator = makeNaturalCollator();
 
-    auto byName = [&collator](const QFileInfo &a, const QFileInfo &b) {
-        return collator.compare(a.fileName(), b.fileName()) < 0;
-    };
-
     // Strict-weak-ordering pro vzestupné řazení. Sestupné se získá prohozením
     // argumentů (lessThan(b, a)) — negace (!lessThan) by u shodných klíčů
     // porušila ostré uspořádání a vedla k UB ve std::sort.
-    auto lessThan = [&](const QFileInfo &a, const QFileInfo &b) {
-        switch (sortKey) {
-        case SortKey::Date:
-            if (a.lastModified() != b.lastModified()) {
-                return a.lastModified() < b.lastModified();
+    auto lessThan = [&](const ListedFile &a, const ListedFile &b) {
+        if (sortKey == SortKey::Date) {
+            const auto timeA = std::pair(a.mtimeSecs, a.mtimeNsecs);
+            const auto timeB = std::pair(b.mtimeSecs, b.mtimeNsecs);
+            if (timeA != timeB) {
+                return timeA < timeB;
             }
-            return byName(a, b);   // shodný čas → podle názvu
-        case SortKey::Size:
-            if (a.size() != b.size()) {
-                return a.size() < b.size();
-            }
-            return byName(a, b);   // shodná velikost → podle názvu
-        case SortKey::Name:
-            break;
+        } else if (sortKey == SortKey::Size && a.size != b.size) {
+            return a.size < b.size;
         }
-        return byName(a, b);
+        return collator.compare(a.name, b.name) < 0;   // shodný klíč → podle názvu
     };
 
-    std::sort(supported.begin(), supported.end(),
-              [&](const QFileInfo &a, const QFileInfo &b) {
+    std::sort(supported.begin(), supported.end(), [&](const ListedFile &a, const ListedFile &b) {
         return ascending ? lessThan(a, b) : lessThan(b, a);
     });
 
     QStringList files;
     files.reserve(supported.size());
-    for (const QFileInfo &info : supported) {
-        files.append(info.absoluteFilePath());
+    for (const ListedFile &file : std::as_const(supported)) {
+        files.append(directory.absoluteFilePath(file.name));
     }
     return files;
-}
-
-bool ImageCatalog::isSupported(const QFileInfo &fileInfo,
-                               bool includePdf,
-                               bool includeImages,
-                               bool includeVideos) const
-{
-    if (!fileInfo.isFile()) {
-        return false;
-    }
-    return isSupportedSuffix(fileInfo.suffix(), includePdf, includeImages, includeVideos);
 }
 
 bool ImageCatalog::isSupportedSuffix(const QString &rawSuffix,

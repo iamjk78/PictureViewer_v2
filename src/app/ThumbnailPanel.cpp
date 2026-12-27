@@ -27,6 +27,8 @@
 
 namespace {
 
+constexpr int kHasThumbnailRole = Qt::UserRole + 1;   // má skutečnou miniaturu, ne zástupnou ikonu
+
 constexpr int kThumbnailSize = 96;
 
 class CenteredIconDelegate : public QStyledItemDelegate
@@ -796,7 +798,13 @@ void ThumbnailPanel::updateImagePath(const QString &oldPath, const QString &newP
         target->setToolTip(shownName(newPath.section('/', -1)));
         m_pathToIndex[newPath] = m_pathToIndex.take(oldPath);
         // Miniatura (nebo pokus o ni) patří k souboru, ne k jeho starému názvu.
-        m_claims->rename(oldPath, newPath);
+        if (target->data(kHasThumbnailRole).toBool()) {
+            m_claims->rename(oldPath, newPath);
+        } else {
+            // Rozdělaný výsledek přijde pod starým názvem a zahodí se — zkusit znovu.
+            m_claims->release(oldPath);
+            scheduleThumbnailUpdate();
+        }
     }
 }
 
@@ -857,6 +865,7 @@ void ThumbnailPanel::onThumbnailReady(int generation, const QString &path, const
 
     if (QListWidgetItem *target = itemForPath(path)) {
         target->setIcon(QIcon(QPixmap::fromImage(image)));
+        target->setData(kHasThumbnailRole, true);
     }
 }
 
@@ -883,6 +892,7 @@ void ThumbnailPanel::setDocumentThumbnail(const QString &path, const QImage &ima
     }
     if (QListWidgetItem *target = itemForPath(path)) {
         target->setIcon(QIcon(QPixmap::fromImage(image)));
+        target->setData(kHasThumbnailRole, true);
     }
 }
 
@@ -893,6 +903,7 @@ void ThumbnailPanel::setVideoThumbnail(int generation, const QString &path, cons
     }
     if (QListWidgetItem *target = itemForPath(path)) {
         target->setIcon(QIcon(QPixmap::fromImage(image)));
+        target->setData(kHasThumbnailRole, true);
     }
 }
 
