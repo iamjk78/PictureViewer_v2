@@ -68,8 +68,8 @@ void addSortKeyRows()
 }
 
 // První dvojice sousedů ve špatném pořadí podle přímého porovnání jmen
-// (QCollator::compare), prázdné = v pořádku. Pořadí jmen, která se liší jen
-// velikostí písmen nebo nulami („a1“, „A1“, „a01“), závisí na sestavení Qt.
+// (QCollator::compare), prázdné = v pořádku. Jména, která se liší jen
+// velikostí písmen nebo nulami („a1“, „A1“, „a01“), mají stálé pořadí.
 QString firstDisorder(const QString &folder, const QStringList &paths, SortKey key, bool ascending)
 {
     QHash<QString, ListedFile> files;
@@ -91,7 +91,8 @@ QString firstDisorder(const QString &folder, const QStringList &paths, SortKey k
         } else if (key == SortKey::Size && a.size != b.size) {
             return a.size < b.size;
         }
-        return collator.compare(a.name, b.name) < 0;
+        const int order = collator.compare(a.name, b.name);
+        return order != 0 ? order < 0 : a.name < b.name;
     };
     for (qsizetype i = 1; i < paths.size(); ++i) {
         const ListedFile previous = files.value(paths.at(i - 1));
