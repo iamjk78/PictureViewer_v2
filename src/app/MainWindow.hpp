@@ -17,6 +17,7 @@
 #include <QPointer>
 #include <QSet>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QMainWindow>
 #include <QRect>
 #include <QStringList>
@@ -32,7 +33,6 @@ class QCheckBox;
 class QDragEnterEvent;
 class QDropEvent;
 class QGraphicsColorizeEffect;
-class QLabel;
 class QMenu;
 class QProgressBar;
 class QProgressDialog;
@@ -67,6 +67,24 @@ struct ScopedFlag
     ~ScopedFlag() { flag = false; }
     ScopedFlag(const ScopedFlag &) = delete;
     ScopedFlag &operator=(const ScopedFlag &) = delete;
+};
+
+// Popisek stavového řádku, který hlásí každý nový text (překryvné hlášení,
+// úvodní nápověda, tlačítko ▼).
+class StatusLabel : public QLabel
+{
+public:
+    using QLabel::QLabel;
+
+    std::function<void(const QString &)> onText;
+
+    void setText(const QString &text)
+    {
+        QLabel::setText(text);
+        if (onText) {
+            onText(text);
+        }
+    }
 };
 
 class MainWindow : public QMainWindow
@@ -127,6 +145,7 @@ private slots:
     void onScanComplete(int generation, const QStringList &paths);
     void onScanError(int generation, const QString &error);
     void onScanFinished(int generation);
+    void onSubfoldersFound(int generation, const QStringList &names);
     void showPreviousImage();
     void showNextImage();
     void toggleSlideshow();
@@ -168,6 +187,7 @@ private:
     void hideScanProgress();
     void reloadCurrentFolder();   // znovu naskenovat (po změně řazení), zachovat obrázek
     void applyUiLayout(UiLayout layout);
+    static UiLayout uiLayoutFromString(const QString &name);
     void displayPathEarly(const QString &path);   // zobrazení souboru před koncem skenu
     void prefetchNeighbors();
     void enterGalleryGrid();
@@ -198,7 +218,14 @@ private:
     void setScanRunning(bool running);
     void onWarmupProgress(const ThumbnailPanel::WarmupProgress &progress);
     void setupDock();
-    void setupMenu();
+    // panelToggles: přepínače panelů z hlavní lišty v pořadí oblíbené, štítky,
+    // přesun, navigace.
+    void setupMenu(const QList<QAction *> &panelToggles);
+    void setupThumbnailCacheMenu(QMenu *settingsMenu);
+    void clearThumbnailCache(QAction *clearAction);
+    void startStartupCleanups();
+    void copyShownImage();
+    void zoomShownContent(bool zoomIn);
     void setupStatusBar();
     void setupToolbar();
     // Přidá na pravý konec toolbaru přepínatelné tlačítko špendlíku — je-li
@@ -388,8 +415,15 @@ private:
     QString m_cachedSiblingsParent;
     QStringList m_cachedParentSubfolderNames;
 
+    // Podsložky z posledního výpisu skenu — ▼ si otevřenou složku nečte sám.
+    void refreshFolderNavDownButton();
+    QStringList m_subfolderNames;
+    QString m_subfolderNamesFolder;
+    int m_subfolderNamesGeneration = -1;
+    bool m_folderNavDownPending = false;   // ▼ čeká na výpis běžícího skenu
+
     // ── Postupné načítání složky ─────────────────────────────────────────
-    // Řazení podle jména se čte po dávkách (viz FolderScanWorker::scanProgress).
+    // Soubory přicházejí po dávkách (viz FolderScanWorker::scanProgress).
     bool m_scanStreamed = false;        // ukázala se už aspoň jedna dávka
     QString m_scanAutoShownPath;          // soubor zobrazený automaticky z první (neseřazené) dávky
     bool m_scanRequestedLocated = false;  // požadovaný soubor už je napojený na seznam
@@ -507,7 +541,18 @@ private:
     void suspendVideoThumbnails();
     void scheduleVideoThumbnailResume();
     QActionGroup *m_layoutActionGroup = nullptr;
-    QLabel *m_statusLabel;
+    StatusLabel *m_statusLabel;
+    void onStatusText(const QString &text);
+    // Hlášení přes obsah, když stavový řádek není vidět.
+    void setupStatusOverlay();
+    void showStatusOverlay(const QString &text);
+    void positionStatusOverlay();
+    QLabel *m_statusOverlay = nullptr;
+    QTimer *m_statusOverlayTimer = nullptr;
+    // Nápověda uprostřed, dokud není nic otevřené.
+    void setupEmptyHint();
+    void updateEmptyHint();
+    QWidget *m_emptyHint = nullptr;
     QLabel *m_zoomLabel = nullptr;    // indikátor zoomu vpravo ve status baru
     QWidget *m_fitControlsWidget = nullptr;       // kontejner obou checkboxů, vlevo od m_zoomLabel
     QCheckBox *m_shrinkToFitCheckBox = nullptr;

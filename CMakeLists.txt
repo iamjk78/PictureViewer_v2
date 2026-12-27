@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.21)
 
+# Nejstarší macOS, který podporuje Qt 6.12; musí být nastaveno před project()
+# a propisuje se i do LSMinimumSystemVersion v Info.plist.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "14.4" CACHE STRING "Minimum macOS version")
+
 project(PictureViewer VERSION 0.36 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -95,6 +99,25 @@ if(APPLE)
             "$<TARGET_BUNDLE_CONTENT_DIR:PictureViewer>/Resources/eye_icon.ico"
         COMMENT "Copying icon to macOS bundle"
     )
+
+    # Texty licencí (musí být v balíčku před podpisem).
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/licenses")
+        add_custom_command(TARGET PictureViewer POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_CURRENT_SOURCE_DIR}/licenses"
+                "$<TARGET_BUNDLE_CONTENT_DIR:PictureViewer>/Resources/licenses"
+            COMMENT "Copying licenses to macOS bundle"
+        )
+    endif()
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
+        add_custom_command(TARGET PictureViewer POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory
+                "$<TARGET_BUNDLE_CONTENT_DIR:PictureViewer>/Resources/licenses"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
+                "$<TARGET_BUNDLE_CONTENT_DIR:PictureViewer>/Resources/licenses/LICENSE.txt"
+        )
+    endif()
 
     # Code sign with entitlements for file access
     add_custom_command(TARGET PictureViewer POST_BUILD

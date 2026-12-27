@@ -5,9 +5,17 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+env:
+  QT_VERSION: '6.12.1'
+  # Od Qt 6.12 je qtpdf samostatné rozšíření s vlastní verzí.
+  QT_MODULES: 'qtmultimedia qtimageformats qtpdf@6.140.1'
+  # Vydaná verze aqtinstall (3.3.0) tohle uspořádání repozitáře Qt ještě nezná.
+  AQT_SOURCE: 'git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
 
 jobs:
   # macOS se v CI záměrně nesestavuje — vývoj a testy na něm probíhají lokálně.
@@ -26,35 +34,31 @@ jobs:
         with:
           persist-credentials: false
 
-      # Qt 6 včetně modulu PDF (qtpdf). Concurrent/Network/Widgets/Test jsou
-      # součástí základní instalace.
       - name: Install Qt
         uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:
-          # Novější Qt (6.11+) má na Windows jiné uspořádání, které aqtinstall 3.3 nezná.
-          version: '6.10.3'
-          modules: 'qtpdf qtmultimedia'
+          version: ${{ env.QT_VERSION }}
+          modules: ${{ env.QT_MODULES }}
+          aqtsource: ${{ env.AQT_SOURCE }}
           cache: true
 
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
-        run: cmake --build build --config Release --parallel
+        run: cmake --build build --config Release --parallel 4
 
       - name: Test
-        run: ctest --test-dir build --build-config Release --output-on-failure
+        run: ctest --test-dir build --build-config Release --parallel 2 --output-on-failure
 
       # ctest na Windows výstup Qt testů nezachytí — při selhání je spustit
-      # napřímo (s argumentem -o MainWindow neobnovuje poslední složku, takže
-      # testy restoreLastFolder_*/openFolder_* tu selžou jen kvůli tomu — ignorovat) a vypsat jen to,
-      # co selhalo.
+      # napřímo a vypsat jen to, co selhalo.
       - name: Show failing tests
         if: failure()
         shell: pwsh
         run: |
           $env:QT_QPA_PLATFORM = "offscreen"
-          foreach ($exe in (Get-ChildItem build -Recurse -Filter "picture_viewer_*tests.exe")) {
+          foreach ($exe in (Get-ChildItem build -Recurse -Filter "*_tests.exe")) {
             Write-Host "=== $($exe.Name)"
             $report = "$($exe.BaseName).txt"
             & $exe.FullName -o "$report,txt" | Out-Null

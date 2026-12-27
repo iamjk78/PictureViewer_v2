@@ -10,6 +10,9 @@ namespace pictureviewer {
 
 class MainWindow;
 
+// České popisky standardních tlačítek a dialogů Qt. false = překlad nenalezen.
+bool installCzechQtTranslation(QCoreApplication &app);
+
 // Custom QApplication that handles file open events (macOS, drag-drop)
 class PictureViewerApplication : public QApplication
 {

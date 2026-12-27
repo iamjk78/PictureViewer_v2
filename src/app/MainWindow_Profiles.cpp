@@ -19,10 +19,12 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDataStream>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLabel>
@@ -32,25 +34,43 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScreen>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QToolBar>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
+
 namespace {
 
-// Lokální kopie (anonymní namespace v MainWindow.cpp není viditelný odsud).
-pictureviewer::MainWindow::UiLayout profileUiLayoutFromString(const QString &name)
+// Uložená geometrie okna se použije, jen když leží na některém připojeném
+// monitoru a není to celá obrazovka. Formát viz QWidget::saveGeometry().
+bool isRestorableGeometry(const QByteArray &geometry)
 {
-    using UiLayout = pictureviewer::MainWindow::UiLayout;
-    if (name == QLatin1String("filmstrip")) return UiLayout::Filmstrip;
-    if (name == QLatin1String("immersive")) return UiLayout::Immersive;
-    if (name == QLatin1String("gallery"))   return UiLayout::Gallery;
-    if (name == QLatin1String("pro"))       return UiLayout::Pro;
-    return UiLayout::Classic;
+    QDataStream in(geometry);
+    in.setVersion(QDataStream::Qt_4_0);
+    quint32 magic = 0;
+    quint16 major = 0;
+    quint16 minor = 0;
+    QRect frame;
+    QRect normal;
+    qint32 screenNumber = 0;
+    quint8 maximized = 0;
+    quint8 fullScreen = 0;
+    in >> magic >> major >> minor >> frame >> normal >> screenNumber >> maximized >> fullScreen;
+    if (in.status() != QDataStream::Ok || magic != 0x1D9D0CB || fullScreen != 0) {
+        return false;
+    }
+    const QList<QScreen *> screens = QGuiApplication::screens();
+    return std::any_of(screens.begin(), screens.end(), [&frame](const QScreen *screen) {
+        const QRect visible = screen->availableGeometry().intersected(frame);
+        return visible.width() >= 100 && visible.height() >= 50;   // jde okno chytit myší
+    });
 }
 
-} // anonymous namespace
+} // namespace
 
 namespace pictureviewer {
 
@@ -117,6 +137,10 @@ void MainWindow::switchProfile(const QString &profileName)
     if (!confirmDiscardEdits()) {
         return;
     }
+    // V celé obrazovce platí stav před ní (stejně jako v closeEvent) — a musí se
+    // vzít před jejím opuštěním, které je na macOS asynchronní.
+    const QByteArray oldGeometry = m_isFullscreen ? m_savedGeometryBeforeFullscreen : saveGeometry();
+    const QByteArray oldState = m_isFullscreen ? m_savedStateBeforeFullscreen : saveState();
     // Přepínání ve fullscreenu by smíchalo stav oken obou profilů.
     if (m_isFullscreen) {
         exitFullscreen();
@@ -130,8 +154,9 @@ void MainWindow::switchProfile(const QString &profileName)
     }
 
     // Uložit stav okna aktuálního profilu.
-    m_settingsManager->setWindowGeometry(saveGeometry());
-    m_settingsManager->setWindowState(saveState());
+    m_settingsManager->setWindowGeometry(oldGeometry);
+    m_settingsManager->setWindowState(oldState);
+    m_settingsManager->setSavedScreenSize(QGuiApplication::primaryScreen()->size());
     m_settingsManager->syncToDisk();
 
     // Zrušit probíhající skenování složky — nechceme výsledky starého profilu.
@@ -193,7 +218,7 @@ void MainWindow::switchProfile(const QString &profileName)
     updateFavoritesMenu();
     refreshMoveButtons();
     updateSortButtonText();
-    applyUiLayout(profileUiLayoutFromString(m_settingsManager->uiLayout()));
+    applyUiLayout(uiLayoutFromString(m_settingsManager->uiLayout()));
 
     // Obnovit viditelnost toolbarů podle uloženého nastavení NOVÉHO profilu —
     // každý profil si pamatuje vlastní stav zapnutí/vypnutí.
@@ -203,6 +228,13 @@ void MainWindow::switchProfile(const QString &profileName)
     m_folderNavToolbar->setVisible(m_settingsManager->navigationToolbarVisible());
     if (m_folderNavToolbar->isVisible()) {
         refreshFolderNavData();
+    }
+
+    // Jen geometrie. Druhé restoreState() ani přesun toolbarů po něm ne —
+    // padalo to (viz konstruktor).
+    const QByteArray geometry = m_settingsManager->windowGeometry();
+    if (isRestorableGeometry(geometry)) {
+        restoreGeometry(geometry);
     }
 
     // Synchronizovat zaškrtávací volby v menu Nastavení s NOVÝM profilem —
@@ -402,19 +434,19 @@ void MainWindow::manageProfiles()
         if (name.isEmpty()) {
             return;
         }
-        const auto reply = QMessageBox::question(
-            &dialog, tr("Smazat profil"),
-            tr("Opravdu smazat profil \"%1\" a všechna jeho data?").arg(shownName(name)),
-            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-        if (reply != QMessageBox::Yes) {
-            return;
-        }
         // Aktivní profil má otevřenou databázi štítků i nastavení — smazání jeho
         // složky by na Windows selhalo (a výsledek se ignoroval) a obnova stavu
         // po smazání duplikovala switchProfile() a opakovaně na něco zapomínala
         // (zrušení skenu, cache miniatur). Nejdřív se tedy musí přepnout jinam.
         if (name == m_profileManager->activeProfile()) {
             showError(tr("Aktivní profil nelze smazat — nejdřív přepni na jiný profil."));
+            return;
+        }
+        const auto reply = QMessageBox::question(
+            &dialog, tr("Smazat profil"),
+            tr("Opravdu smazat profil \"%1\" a všechna jeho data?").arg(shownName(name)),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (reply != QMessageBox::Yes) {
             return;
         }
         const QString cacheDir = thumbnailCacheOf(name);

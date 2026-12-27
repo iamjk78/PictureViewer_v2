@@ -5,12 +5,14 @@
 #include <QMutexLocker>
 #include <QImage>
 #include <QRunnable>
+#include <QSemaphore>
 #include <QSet>
 #include <QSharedPointer>
 #include <QStringList>
 
 #include <atomic>
 #include <functional>
+#include <optional>
 
 namespace pictureviewer {
 
@@ -76,6 +78,7 @@ public:
     static constexpr int BatchSize = 5;
 
     using ThumbnailCallback = std::function<void(const QString &path, const QImage &image)>;
+    using PostponedCallback = std::function<void(const QString &path)>;
     using FinishedCallback = std::function<void()>;
 
     ThumbnailWorker(QStringList paths, bool diskCacheEnabled, QString diskCacheDir,
@@ -99,15 +102,22 @@ public:
     void setCacheOnly(QSharedPointer<ThumbnailClaims> claims, int throttleMs);
     // Otisky souborů z výpisu složky — klíč cache pak nepotřebuje stat().
     void setFileStamps(QSharedPointer<FileStampIndex> stamps) { m_stamps = std::move(stamps); }
+    // Obrázek, který se musí dekódovat celý a zabral by desítky MB, se místo
+    // generování jen ohlásí (z vlákna workeru) — volající ho zařadí zvlášť, aby
+    // čekání na jiný velký nedrželo vlákno pro malé.
+    void setPostponeLarge(PostponedCallback onPostponed) { m_onPostponed = std::move(onPostponed); }
 
 private:
-    QImage loadThumbnail(const QString &path) const;
+    // nullopt = odloženo (viz setPostponeLarge).
+    std::optional<QImage> loadThumbnail(const QString &path) const;
     // Zahřátí cache pro jeden soubor; vrací true, pokud se miniatura skutečně
     // generovala (false = už v cache / cache nedostupná).
     bool warmOne(const QString &path) const;
     // Spí po částech, aby šlo zrušení poznat hned.
     void sleepInterruptible(int ms) const;
-    QImage generateThumbnail(const QString &path) const;
+    std::optional<QImage> generateThumbnail(const QString &path) const;
+    // Počká, až se nebude dekódovat jiný velký obrázek; false = zrušeno.
+    bool waitForLargeSlot(QSemaphoreReleaser &slot) const;
     QString cacheFilePath(const QString &path) const;
     void finish() { if (m_onFinished) m_onFinished(); }
 
@@ -120,6 +130,7 @@ private:
     bool m_diskCacheEnabled;
     QString m_diskCacheDir;
     ThumbnailCallback m_onThumbnail;
+    PostponedCallback m_onPostponed;
     FinishedCallback m_onFinished;
 };
 

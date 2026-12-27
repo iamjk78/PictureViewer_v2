@@ -111,7 +111,6 @@ std::function<void(const QString &)> g_restoreProbeOverride;
 void defaultRestoreProbe(const QString &folder)
 {
     pictureviewer::FolderNavigator::siblings(folder);
-    pictureviewer::FolderNavigator::firstSubfolder(folder);
 }
 
 bool hasTransparentPixels(const QImage &image)
@@ -712,6 +711,7 @@ void MainWindow::loadFolder(const QString &requestedFolder)
     auto *worker = new FolderScanWorker(std::move(options), folderPath, m_scanGeneration,
                                         m_fileStamps, nullptr);
     connect(worker, &FolderScanWorker::scanProgress, this, &MainWindow::onScanProgress);
+    connect(worker, &FolderScanWorker::subfoldersFound, this, &MainWindow::onSubfoldersFound);
     connect(worker, &FolderScanWorker::scanComplete, this, &MainWindow::onScanComplete);
     connect(worker, &FolderScanWorker::scanError, this, &MainWindow::onScanError);
     connect(worker, &FolderScanWorker::finished, this, &MainWindow::onScanFinished);
