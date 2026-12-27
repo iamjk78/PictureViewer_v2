@@ -134,16 +134,6 @@ QStringList filesIn(const QString &dir)
     return QDir(dir).entryList(QDir::Files | QDir::Hidden, QDir::Name);
 }
 
-// removeTestConfig() maže jen cestu s „qttest“, AppConfigLocation ji na macOS
-// neobsahuje — bez tohoto by tlačítka a štítky přecházely mezi testy.
-void removeOwnConfig()
-{
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
-    if (dir.contains(QLatin1String("PictureViewerGuiTest_gui_fileops"))) {
-        QDir(dir).removeRecursively();
-    }
-}
-
 QString profileDir()
 {
     return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
@@ -247,16 +237,7 @@ bool redIsAboveBlue(const QImage &image)
 
 } // namespace
 
-// Chyba v aplikaci: QFile::rename u zamčeného souboru zkusí kopii a smazání, a
-// kopie zdědí zámek — po každém z osmi pokusů zůstane „jméno.XXXXXX“.
-#ifdef Q_OS_MACOS
-#define EXPECT_LOCKED_COPIES_LEFT() \
-    QEXPECT_FAIL("", "zamčený soubor nechá po sobě zamčené kopie", Continue)
-#else
-#define EXPECT_LOCKED_COPIES_LEFT()
-#endif
-
-// Jen „skutečné“ soubory, bez zbytků po nepodařeném přesunu (viz QEXPECT_FAIL).
+// Jen „skutečné“ soubory.
 QStringList mediaIn(const QString &dir)
 {
     return QDir(dir).entryList({QStringLiteral("*.jpg"), QStringLiteral("*.mov")}, QDir::Files,
@@ -283,7 +264,7 @@ private slots:
 
     void init()
     {
-        removeOwnConfig();
+        removeTestConfig();
         m_temp.reset(new QTemporaryDir);
         QVERIFY(m_temp->isValid());
         const QString root = QFileInfo(m_temp->path()).canonicalFilePath();
@@ -305,7 +286,7 @@ private slots:
         m_temp.reset();
     }
 
-    void cleanupTestCase() { removeOwnConfig(); }
+    void cleanupTestCase() { removeTestConfig(); }
 
     // Pár se nesmí rozpojit ani cestou tam, ani zpět; štítky jdou se souborem.
     void move_takesCompanionVideoAndUndoBringsBothBack()
@@ -409,7 +390,6 @@ private slots:
 
         QCOMPARE(mediaIn(m_dst), (QStringList{"a.jpg", "c.jpg"}));
         QCOMPARE(filesIn(m_src), (QStringList{"b.jpg"}));
-        EXPECT_LOCKED_COPIES_LEFT();
         QCOMPARE(filesIn(m_dst), (QStringList{"a.jpg", "c.jpg"}));
         QCOMPARE(contents(src("b.jpg")), locked);
         QTRY_VERIFY(statusMentions(window, QStringLiteral(
@@ -500,7 +480,6 @@ private slots:
         QCOMPARE(mediaIn(m_src), (QStringList{"b.jpg", "b.mov"}));
         QCOMPARE(contents(src("b.jpg")), photo);
         QCOMPARE(contents(src("b.mov")), video);
-        EXPECT_LOCKED_COPIES_LEFT();
         QCOMPARE(filesIn(m_src), (QStringList{"b.jpg", "b.mov"}));
         QTRY_VERIFY(statusMentions(window, QStringLiteral("Nepodařilo se přejmenovat: b.mov")));
         window.close();

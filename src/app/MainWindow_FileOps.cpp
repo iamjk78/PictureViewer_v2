@@ -1539,7 +1539,7 @@ void MainWindow::moveImageToDeleteFolder(const QStringList &activeFiles)
             // Zastavit i video případně auto-přehrané předchozím odebráním —
             // jinak by na Windows zůstalo zamčené a rename by selhal.
             stopVideoIfPlaying();
-            if (tryWithRetry([&] { return QFile::rename(filePath, newPath); })) {
+            if (moveFile(filePath, newPath)) {
                 ++movedCount;
                 if (m_categoryManager) {
                     m_categoryManager->renameImagePath(filePath, newPath);
