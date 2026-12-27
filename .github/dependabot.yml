@@ -1,0 +1,9 @@
+# Aktualizace akcí v GitHub Actions. Verzi Qt a aqtinstall (env ve workflow)
+# dependabot nehlídá, ty se mění ručně.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
