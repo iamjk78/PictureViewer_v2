@@ -2,7 +2,8 @@
 ; Kompilace v CI:  iscc /DAppVersion=0.16 /DSourceDir=..\dist\PictureViewer setup.iss
 ;
 ; Uživatelská data (config.ini, profily, cache miniatur) žijí v AppData —
-; instalátor ani odinstalátor se jich nedotýká, aktualizace je tedy zachová.
+; instalátor se jich nedotýká, aktualizace je tedy zachová. Odinstalátor je
+; smaže, jen když to uživatel výslovně potvrdí.
 
 #ifndef AppVersion
   #define AppVersion "0.0"
@@ -25,6 +26,8 @@ OutputDir=output
 Compression=lzma2
 SolidCompression=yes
 ; Jen 64bitový Windows na x64 (nebo ARM64 s emulací) — exe je x64 a jinde by se nespustilo.
+; Qt 6.12 vyžaduje Windows 10 1809.
+MinVersion=10.0.17763
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
@@ -40,13 +43,55 @@ CloseApplications=yes
 Name: "czech"; MessagesFile: "compiler:Languages\Czech.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[CustomMessages]
+czech.RemoveUserData=Chcete odstranit také nastavení, profily a mezipaměť náhledů aplikace PictureViewer?%n%nVašich obrázků a dokumentů se to netýká.
+english.RemoveUserData=Do you also want to remove PictureViewer settings, profiles and thumbnail cache?%n%nYour pictures and documents are not affected.
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; \
     GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
+; Při aktualizaci odstranit knihovny předchozí verze: jiná verze Qt má jiné
+; názvy souborů a staré pluginy by se načítaly spolu s novými. Jen vyjmenované
+; vzory uvnitř {app} — do složky si mohl uživatel uložit i vlastní soubory.
+[InstallDelete]
+Type: files; Name: "{app}\Qt6*.dll"
+Type: files; Name: "{app}\avcodec-*.dll"
+Type: files; Name: "{app}\avformat-*.dll"
+Type: files; Name: "{app}\avutil-*.dll"
+Type: files; Name: "{app}\swresample-*.dll"
+Type: files; Name: "{app}\swscale-*.dll"
+Type: files; Name: "{app}\opengl32sw.dll"
+Type: files; Name: "{app}\D3Dcompiler_47.dll"
+Type: files; Name: "{app}\dxcompiler.dll"
+Type: files; Name: "{app}\dxil.dll"
+Type: files; Name: "{app}\vc_redist.x64.exe"
+Type: files; Name: "{app}\generic\q*.dll"
+Type: dirifempty; Name: "{app}\generic"
+Type: files; Name: "{app}\iconengines\q*.dll"
+Type: dirifempty; Name: "{app}\iconengines"
+Type: files; Name: "{app}\imageformats\q*.dll"
+Type: dirifempty; Name: "{app}\imageformats"
+Type: files; Name: "{app}\multimedia\*mediaplugin.dll"
+Type: dirifempty; Name: "{app}\multimedia"
+Type: files; Name: "{app}\networkinformation\q*.dll"
+Type: dirifempty; Name: "{app}\networkinformation"
+Type: files; Name: "{app}\platforms\q*.dll"
+Type: dirifempty; Name: "{app}\platforms"
+Type: files; Name: "{app}\sqldrivers\q*.dll"
+Type: dirifempty; Name: "{app}\sqldrivers"
+Type: files; Name: "{app}\styles\q*.dll"
+Type: dirifempty; Name: "{app}\styles"
+Type: files; Name: "{app}\tls\q*.dll"
+Type: dirifempty; Name: "{app}\tls"
+
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; \
     Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\licenses\*"; DestDir: "{app}\licenses"; \
+    Flags: ignoreversion recursesubdirs skipifsourcedoesntexist
+Source: "..\LICENSE"; DestDir: "{app}\licenses"; DestName: "LICENSE.txt"; \
+    Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
 Name: "{group}\PictureViewer"; Filename: "{app}\PictureViewer.exe"
@@ -75,4 +120,19 @@ Filename: "{app}\PictureViewer.exe"; \
 function WantsAutoStart: Boolean;
 begin
   Result := ExpandConstant('{param:AUTOSTART|0}') = '1';
+end;
+
+// Nastavení a mezipaměti se mažou jen po výslovném souhlasu; tichá odinstalace
+// je vždy ponechá. Mezipaměť v uživatelem zvolené složce zůstává.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if (CurUninstallStep <> usPostUninstall) or UninstallSilent then
+    Exit;
+  if MsgBox(CustomMessage('RemoveUserData'), mbConfirmation,
+            MB_YESNO or MB_DEFBUTTON2) = IDYES then
+  begin
+    DelTree(ExpandConstant('{localappdata}\JiriKrejci\PictureViewer'), True, True, True);
+    RemoveDir(ExpandConstant('{localappdata}\JiriKrejci'));
+    DelTree(ExpandConstant('{localappdata}\cache\PictureViewer'), True, True, True);
+  end;
 end;
