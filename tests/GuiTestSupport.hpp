@@ -273,13 +273,16 @@ inline int loadedThumbnails(const ThumbnailPanel &panel)
 }
 
 
-// Smaže testovací konfiguraci. Pojistka proti smazání něčeho jiného: mazat jen
-// cestu, kterou Qt v testovacím režimu skutečně označí.
+// Smaže testovací konfiguraci a cache miniatur (hotové miniatury z minulého běhu
+// mění pořadí událostí). Pojistka proti smazání něčeho jiného: jen cesty se
+// jménem testovacího programu.
 inline void removeTestConfig()
 {
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
-    if (dir.contains(QLatin1String("PictureViewerGuiTest"))) {
-        QDir(dir).removeRecursively();
+    for (const auto location : {QStandardPaths::AppConfigLocation, QStandardPaths::CacheLocation}) {
+        const QString dir = QStandardPaths::writableLocation(location);
+        if (dir.contains(QLatin1String("PictureViewerGuiTest"))) {
+            QDir(dir).removeRecursively();
+        }
     }
 }
 

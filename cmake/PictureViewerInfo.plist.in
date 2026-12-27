@@ -5,8 +5,6 @@
 	<!-- Bundle information -->
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
-	<key>CFBundleSignature</key>
-	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>@PROJECT_VERSION@</string>
 	<key>CFBundleShortVersionString</key>
@@ -23,6 +21,10 @@
 	<string>cz.jirikrejci.PictureViewer</string>
 	<key>CFBundleExecutable</key>
 	<string>PictureViewer</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>PictureViewer © 2026</string>
 
 	<!-- Application icon -->
 	<key>CFBundleIconFile</key>
@@ -30,165 +32,125 @@
 
 	<!-- Localization -->
 	<key>CFBundleDevelopmentRegion</key>
-	<string>en</string>
+	<string>cs</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>cs</string>
+	</array>
 	<key>CFBundleAllowMixedLocalizations</key>
 	<true/>
-	<key>CFBundleLocalization</key>
-	<string>en</string>
 
 	<!-- System requirements -->
 	<key>LSMinimumSystemVersion</key>
-	<string>11.0</string>
-	<key>LSRequiresIPhoneOS</key>
-	<false/>
+	<string>@CMAKE_OSX_DEPLOYMENT_TARGET@</string>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
 
-	<!-- File associations: Picture types this app can open -->
+	<!-- Přípony odpovídají src/core/ImageFormats.hpp. Dokumenty a videa jen
+	     jako Alternate: nabídnout se v „Otevřít v aplikaci“, ale nepřebírat jim
+	     výchozí program. -->
 	<key>CFBundleDocumentTypes</key>
 	<array>
-		<!-- PDF documents -->
 		<dict>
-			<key>CFBundleTypeExtensions</key>
-			<array>
-				<string>pdf</string>
-				<string>PDF</string>
-			</array>
-			<key>CFBundleTypeMIMETypes</key>
-			<array>
-				<string>application/pdf</string>
-			</array>
+			<key>CFBundleTypeName</key>
+			<string>Obrázek</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
-			<key>CFBundleTypeName</key>
-			<string>PDF Document</string>
-		</dict>
-
-		<!-- JPEG/JPG images -->
-		<dict>
+			<key>LSHandlerRank</key>
+			<string>Default</string>
 			<key>CFBundleTypeExtensions</key>
 			<array>
 				<string>jpg</string>
 				<string>jpeg</string>
-				<string>JPG</string>
-				<string>JPEG</string>
-			</array>
-			<key>CFBundleTypeMIMETypes</key>
-			<array>
-				<string>image/jpeg</string>
-			</array>
-			<key>CFBundleTypeRole</key>
-			<string>Viewer</string>
-			<key>CFBundleTypeName</key>
-			<string>JPEG Image</string>
-			<key>CFBundleTypeOSTypes</key>
-			<array>
-				<string>JPEG</string>
-			</array>
-		</dict>
-
-		<!-- PNG images -->
-		<dict>
-			<key>CFBundleTypeExtensions</key>
-			<array>
+				<string>jfif</string>
 				<string>png</string>
-				<string>PNG</string>
-			</array>
-			<key>CFBundleTypeMIMETypes</key>
-			<array>
-				<string>image/png</string>
-			</array>
-			<key>CFBundleTypeRole</key>
-			<string>Viewer</string>
-			<key>CFBundleTypeName</key>
-			<string>PNG Image</string>
-			<key>CFBundleTypeOSTypes</key>
-			<array>
-				<string>PNGf</string>
-			</array>
-		</dict>
-
-		<!-- WebP images -->
-		<dict>
-			<key>CFBundleTypeExtensions</key>
-			<array>
-				<string>webp</string>
-				<string>WEBP</string>
-			</array>
-			<key>CFBundleTypeMIMETypes</key>
-			<array>
-				<string>image/webp</string>
-			</array>
-			<key>CFBundleTypeRole</key>
-			<string>Viewer</string>
-			<key>CFBundleTypeName</key>
-			<string>WebP Image</string>
-		</dict>
-
-		<!-- GIF images -->
-		<dict>
-			<key>CFBundleTypeExtensions</key>
-			<array>
 				<string>gif</string>
-				<string>GIF</string>
-			</array>
-			<key>CFBundleTypeMIMETypes</key>
-			<array>
-				<string>image/gif</string>
-			</array>
-			<key>CFBundleTypeRole</key>
-			<string>Viewer</string>
-			<key>CFBundleTypeName</key>
-			<string>GIF Image</string>
-			<key>CFBundleTypeOSTypes</key>
-			<array>
-				<string>GIFf</string>
-			</array>
-		</dict>
-
-		<!-- TIFF images -->
-		<dict>
-			<key>CFBundleTypeExtensions</key>
-			<array>
-				<string>tiff</string>
-				<string>tif</string>
-				<string>TIFF</string>
-				<string>TIF</string>
-			</array>
-			<key>CFBundleTypeMIMETypes</key>
-			<array>
-				<string>image/tiff</string>
-			</array>
-			<key>CFBundleTypeRole</key>
-			<string>Viewer</string>
-			<key>CFBundleTypeName</key>
-			<string>TIFF Image</string>
-			<key>CFBundleTypeOSTypes</key>
-			<array>
-				<string>TIFF</string>
-			</array>
-		</dict>
-
-		<!-- BMP images -->
-		<dict>
-			<key>CFBundleTypeExtensions</key>
-			<array>
 				<string>bmp</string>
-				<string>BMP</string>
+				<string>webp</string>
+				<string>tif</string>
+				<string>tiff</string>
+				<string>heic</string>
+				<string>heif</string>
+				<string>jp2</string>
+				<string>svg</string>
+				<string>ico</string>
+				<string>cur</string>
+				<string>icns</string>
+				<string>tga</string>
+				<string>pbm</string>
+				<string>pgm</string>
+				<string>ppm</string>
+				<string>wbmp</string>
+				<string>xbm</string>
+				<string>xpm</string>
 			</array>
-			<key>CFBundleTypeMIMETypes</key>
-			<array>
-				<string>image/bmp</string>
-				<string>image/x-bmp</string>
-				<string>image/x-ms-bmp</string>
-			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Dokument PDF</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
-			<key>CFBundleTypeName</key>
-			<string>BMP Image</string>
-			<key>CFBundleTypeOSTypes</key>
+			<key>LSHandlerRank</key>
+			<string>Default</string>
+			<key>CFBundleTypeExtensions</key>
 			<array>
-				<string>BMP </string>
+				<string>pdf</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Dokument</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>txt</string>
+				<string>md</string>
+				<string>csv</string>
+				<string>htm</string>
+				<string>html</string>
+				<string>eml</string>
+				<string>msg</string>
+				<string>json</string>
+				<string>doc</string>
+				<string>docx</string>
+				<string>xls</string>
+				<string>xlsx</string>
+				<string>ppt</string>
+				<string>pptx</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Video</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>mp4</string>
+				<string>mkv</string>
+				<string>avi</string>
+				<string>mov</string>
+				<string>ts</string>
+				<string>mpg</string>
+				<string>mpeg</string>
+				<string>webm</string>
+				<string>wmv</string>
+				<string>m4v</string>
+				<string>flv</string>
+				<string>f4v</string>
+				<string>m2ts</string>
+				<string>mts</string>
+				<string>3gp</string>
+				<string>3g2</string>
+				<string>divx</string>
+				<string>asf</string>
 			</array>
 		</dict>
 	</array>
@@ -198,52 +160,5 @@
 	     macOS cannot associate the screen-recording grant with the app. -->
 	<key>NSScreenCaptureDescription</key>
 	<string>PictureViewer potřebuje přístup k záznamu obrazovky pro funkci výřezu screenshotu.</string>
-
-	<!-- High resolution support -->
-	<key>NSHighResolutionCapable</key>
-	<true/>
-
-	<!-- Dark mode support -->
-	<key>NSAppearance</key>
-	<string>NSAppearanceNameAqua</string>
-
-	<!-- Launch at login (optional) -->
-	<key>LSUIElement</key>
-	<false/>
-
-	<!-- Document support settings -->
-	<key>LSHandlerRank</key>
-	<string>Owner</string>
-
-	<!-- Support opening documents in place (e.g., from Mail/Outlook attachments) -->
-	<key>LSSupportsOpeningDocumentsInPlace</key>
-	<true/>
-
-	<!-- Don't copy document to app container -->
-	<key>LSOpenInPlace</key>
-	<true/>
-
-	<!-- App presentation name -->
-	<key>NSHumanReadableCopyright</key>
-	<string>PictureViewer © 2026</string>
-
-	<!-- Enable file opening from command line -->
-	<key>NSDocumentsFolderPath</key>
-	<true/>
-
-	<!-- Principal class -->
-	<key>NSPrincipalClass</key>
-	<string>NSApplication</string>
-
-	<!-- Service support -->
-	<key>NSServices</key>
-	<array/>
-
-	<!-- Sandbox entitlements for file access -->
-	<key>com.apple.security.files.user-selected.read-write</key>
-	<true/>
-	<key>com.apple.security.files.downloads.read-write</key>
-	<true/>
-
 </dict>
 </plist>

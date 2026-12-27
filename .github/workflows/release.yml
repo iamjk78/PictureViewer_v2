@@ -1,12 +1,15 @@
 name: Release
 
-# Publikace nové verze: push tagu vX.Y (např. v0.16) vytvoří GitHub Release
-# s Windows instalátorem, nepodepsaným macOS .dmg (arm64) a SHA256SUMS.txt.
-# Na tento release se odkazuje funkce automatické aktualizace v aplikaci
-# (UpdateChecker; hledá jen soubor .exe, .dmg se aktualizuje ručně).
+# Vydání nové verze: push tagu vX.Y vytvoří GitHub Release s Windows instalátorem,
+# nepodepsaným macOS .dmg (Apple Silicon i Intel) a SHA256SUMS.txt. Odkazuje se na
+# něj aktualizace v aplikaci (UpdateChecker): hledá soubor .exe a SHA256SUMS.txt.
 #
-# Ruční spuštění (workflow_dispatch) vyzkouší jen sestavení macOS .dmg a nic
-# nepublikuje — slouží k ověření balení bez nutnosti vydat tag.
+# Zkušební vydání (pre-release, aplikace ho uživatelům nenabízí): anotovaný tag,
+# jehož zpráva obsahuje [pre-release]:
+#   git tag -a v0.37 -m "PictureViewer 0.37 [pre-release]"
+#
+# Ruční spuštění (workflow_dispatch) sestaví a vyzkouší balíčky obou systémů, nechá
+# je den ke stažení u běhu workflow a nic nepublikuje.
 
 on:
   push:
@@ -18,12 +21,18 @@ on:
 permissions:
   contents: read
 
+env:
+  QT_VERSION: '6.12.1'
+  # Od Qt 6.12 je qtpdf samostatné rozšíření s vlastní verzí.
+  QT_MODULES: 'qtmultimedia qtimageformats qtpdf@6.140.1'
+  # Vydaná verze aqtinstall (3.3.0) tohle uspořádání repozitáře Qt ještě nezná.
+  AQT_SOURCE: 'git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
+
 jobs:
-  build-windows:
-    name: Build installer
-    if: github.ref_type == 'tag'
-    runs-on: windows-latest
-    timeout-minutes: 45
+  version:
+    name: Determine version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.version }}
 
@@ -33,88 +42,26 @@ jobs:
         with:
           persist-credentials: false
 
-      # Verze z tagu (v0.16 → 0.16) + PŘESNÁ shoda s project(VERSION …) v CMakeLists.txt.
+      # Tag se musí PŘESNĚ shodovat s project(VERSION …) v CMakeLists.txt.
       # (Dřív stačil podřetězec: tag v0.3 prošel proti verzi 0.34.)
       - name: Determine version
         id: version
-        shell: pwsh
         run: |
-          if ($env:GITHUB_REF_NAME -notmatch '^v(\d+\.\d+(\.\d+)?)$') {
-            Write-Error "Tag $env:GITHUB_REF_NAME is not in the form vX.Y[.Z]."
+          version=$(sed -nE 's/^project\(PictureViewer VERSION ([0-9]+\.[0-9]+(\.[0-9]+)?) .*/\1/p' CMakeLists.txt)
+          if [ -z "$version" ]; then
+            echo "Cannot find project VERSION in CMakeLists.txt." >&2
             exit 1
-          }
-          $version = $Matches[1]
-          $cmake = Get-Content CMakeLists.txt -Raw
-          if ($cmake -notmatch 'project\(PictureViewer VERSION ([0-9.]+)') {
-            Write-Error "Cannot find project VERSION in CMakeLists.txt."
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match project VERSION $version. Bump the version and re-tag." >&2
             exit 1
-          }
-          $projectVersion = $Matches[1]
-          if ($projectVersion -ne $version) {
-            Write-Error "Tag $env:GITHUB_REF_NAME does not match project VERSION $projectVersion in CMakeLists.txt. Bump the version and re-tag."
-            exit 1
-          }
-          "version=$version" >> $env:GITHUB_OUTPUT
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Install Qt
-        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
-        with:
-          # Novější Qt (6.11+) má na Windows jiné uspořádání, které aqtinstall 3.3 nezná.
-          version: '6.10.3'
-          modules: 'qtpdf qtmultimedia'
-          cache: ${{ github.ref_type != 'tag' }}   # vydání se nestaví z cache
-
-      - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-
-      - name: Build
-        run: cmake --build build --config Release --parallel
-
-      - name: Test
-        run: ctest --test-dir build --build-config Release --output-on-failure
-
-      - name: Package
-        shell: pwsh
-        run: |
-          $deployDir = "dist\PictureViewer"
-          New-Item -ItemType Directory -Force -Path $deployDir | Out-Null
-          Copy-Item "build\Release\PictureViewer.exe" "$deployDir\"
-
-          & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --no-translations `
-              --no-system-d3d-compiler "$deployDir\PictureViewer.exe"
-
-          # Zkopírovat všechny MSVC runtime DLL z VC Redist CRT adresáře.
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vsPath  = & $vswhere -latest -property installationPath
-          $crtDir  = Get-ChildItem "$vsPath\VC\Redist\MSVC\*\x64\*CRT" |
-                       Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty FullName
-          Get-ChildItem "$crtDir\*.dll" | ForEach-Object { Copy-Item $_.FullName "$deployDir\" }
-
-      - name: Build installer (Inno Setup)
-        shell: pwsh
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          choco install innosetup --version=6.7.1 --allow-downgrade -y --no-progress
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" `
-              /DAppVersion=$env:VERSION `
-              /DSourceDir=..\dist\PictureViewer `
-              installer\setup.iss
-          Move-Item "installer\output\PictureViewer-Setup.exe" `
-                    "PictureViewer-Setup.exe"
-
-      - name: Upload installer
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: windows-assets
-          path: PictureViewer-Setup.exe
-          if-no-files-found: error
-
-  # Nepodepsané .dmg pro Apple Silicon (runner macos-latest je arm64). Qt z
-  # Homebrew (aqt Qt 6.8.1 na nejnovějším SDK nelinkuje, chybí framework AGL).
-  build-macos:
-    name: Build macOS dmg
-    runs-on: macos-latest
+  build-windows:
+    name: Build Windows installer
+    needs: version
+    runs-on: windows-latest
     timeout-minutes: 45
 
     steps:
@@ -123,76 +70,178 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Determine version
-        id: version
-        run: |
-          version=$(sed -n 's/^project(PictureViewer VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
-          if [ -z "$version" ]; then
-            echo "Cannot find project VERSION in CMakeLists.txt." >&2
-            exit 1
-          fi
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match project VERSION $version." >&2
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
       - name: Install Qt
-        run: |
-          brew install qt
-          brew list --versions qtbase qt
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: ${{ env.QT_VERSION }}
+          modules: ${{ env.QT_MODULES }}
+          aqtsource: ${{ env.AQT_SOURCE }}
+          cache: ${{ github.ref_type != 'tag' }}   # vydání se nestaví z cache
 
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix qt)"
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --config Release --parallel 4
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --build-config Release --parallel 2 --output-on-failure
 
-      # macdeployqt sám nenasadí plugin SVG (Homebrew ho má v samostatném
-      # balíčku qtsvg) — proto se vloží do bundlu předem a -libpath ukáže na
-      # frameworky, které potřebuje. Bez toho by se .svg v .dmg neotevřely.
+      # České překlady Qt jsou vložené v .exe (:/i18n), proto --no-translations.
+      # Běhové knihovny MSVC se kopírují níže, instalátor vc_redist není potřeba.
       - name: Package
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
+        shell: pwsh
         run: |
-          app=build/PictureViewer.app
-          mkdir -p "$app/Contents/PlugIns/imageformats"
-          cp "$(brew --prefix)/share/qt/plugins/imageformats/libqsvg.dylib" \
-             "$app/Contents/PlugIns/imageformats/"
-          "$(brew --prefix qt)/bin/macdeployqt" "$app" -libpath="$(brew --prefix)/lib"
+          $deployDir = "dist\PictureViewer"
+          New-Item -ItemType Directory -Force -Path $deployDir | Out-Null
+          Copy-Item "build\Release\PictureViewer.exe" "$deployDir\"
 
-          # Bundle musí být soběstačný: žádná závislost na Homebrew (řádek s vlastním
-          # install name knihovny, který otool vypisuje mezi závislostmi, se přeskočí).
-          bad=0
-          while IFS= read -r f; do
-            if otool -L "$f" 2>/dev/null | tail -n +2 | grep -v "/$(basename "$f") " \
-                 | grep -qE '/opt/homebrew|/usr/local'; then
-              echo "External dependency in $f"; otool -L "$f"; bad=1
-            fi
-          done < <(find "$app" -type f \( -name '*.dylib' -o -perm -111 \))
-          [ "$bad" -eq 0 ] || exit 1
-          ls "$app/Contents/Frameworks" | grep -q QtSvg
-          codesign --verify --deep --strict "$app"
+          & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --no-translations `
+              --no-compiler-runtime --no-system-d3d-compiler --no-system-dxc-compiler --no-opengl-sw `
+              --skip-plugin-types "generic,networkinformation,platforminputcontexts,qmltooling" `
+              --exclude-plugins "qpdf,qsqlibase,qsqlmimer,qsqloci,qsqlodbc,qsqlpsql" `
+              "$deployDir\PictureViewer.exe"
+          if ($LASTEXITCODE -ne 0) { throw "windeployqt failed with exit code $LASTEXITCODE." }
 
-          mkdir dmg-root
-          cp -R "$app" dmg-root/
-          ln -s /Applications dmg-root/Applications
-          hdiutil create -volname "PictureViewer $VERSION" -srcfolder dmg-root \
-              -ov -format UDZO "PictureViewer-$VERSION-macOS-arm64.dmg"
+          # Zkopírovat všechny MSVC runtime DLL z VC Redist CRT adresáře.
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath  = & $vswhere -latest -property installationPath
+          $crtDir  = Get-ChildItem "$vsPath\VC\Redist\MSVC\*\x64\*CRT" |
+                       Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty FullName
+          Get-ChildItem "$crtDir\*.dll" | ForEach-Object { Copy-Item $_.FullName "$deployDir\" }
+
+          $required = "msvcp140.dll", "vcruntime140.dll", "avcodec-*.dll", "avformat-*.dll",
+                      "platforms\qwindows.dll", "imageformats\qjpeg.dll", "imageformats\qsvg.dll",
+                      "imageformats\qtiff.dll", "imageformats\qwebp.dll",
+                      "multimedia\ffmpegmediaplugin.dll", "sqldrivers\qsqlite.dll",
+                      "tls\qschannelbackend.dll"
+          $missing = $required | Where-Object { -not (Test-Path "$deployDir\$_") }
+
+          $files = Get-ChildItem $deployDir -Recurse -File
+          $files | Sort-Object Length -Descending |
+            Format-Table @{ n = "MB"; e = { "{0:N1}" -f ($_.Length / 1MB) } }, FullName -AutoSize | Out-String -Width 200
+          "Total: {0:N0} MB" -f (($files | Measure-Object Length -Sum).Sum / 1MB)
+
+          if ($missing) { throw "Missing in the package: $($missing -join ', ')" }
+
+      # Oficiální vydání Inno Setup ověřené otiskem; Chocolatey i obraz runneru
+      # mívají starší verzi.
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          INNO_TAG: is-6_7_4
+          INNO_FILE: innosetup-6.7.4.exe
+          INNO_SHA256: a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c
+        run: |
+          gh release download $env:INNO_TAG --repo jrsoftware/issrc --pattern $env:INNO_FILE --dir $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup download failed." }
+          $setup = "$env:RUNNER_TEMP\$env:INNO_FILE"
+          if ((Get-FileHash $setup -Algorithm SHA256).Hash -ne $env:INNO_SHA256) {
+            throw "Inno Setup checksum mismatch."
+          }
+          $innoDir = "$env:RUNNER_TEMP\InnoSetup"
+          $p = Start-Process $setup -Wait -PassThru -ArgumentList `
+                 "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=`"$innoDir`""
+          if ($p.ExitCode -ne 0) { throw "Inno Setup installation failed with exit code $($p.ExitCode)." }
+
+          & "$innoDir\ISCC.exe" /DAppVersion=$env:VERSION /DSourceDir=..\dist\PictureViewer installer\setup.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE." }
+          Move-Item "installer\output\PictureViewer-Setup.exe" "PictureViewer-Setup.exe"
+
+      - name: Upload installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-assets
+          path: PictureViewer-Setup.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  # Samostatný stroj bez Qt: chybějící knihovna by se na build stroji neprojevila.
+  smoke-test-windows:
+    name: Smoke test Windows installer
+    needs: build-windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-assets
+          path: new
+
+      - name: Download previous release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo $env:GITHUB_REPOSITORY --pattern PictureViewer-Setup.exe --dir previous
+          if ($LASTEXITCODE -ne 0) { throw "Previous release download failed." }
+
+      - name: Install, open samples, uninstall
+        shell: pwsh
+        run: |
+          scripts\windows-smoke-test.ps1 -Installer new\PictureViewer-Setup.exe `
+              -PreviousInstaller previous\PictureViewer-Setup.exe -OutputDir smoke-test
+
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-smoke-test
+          path: smoke-test
+          retention-days: 1
+
+  build-macos:
+    name: Build macOS dmg
+    needs: version
+    runs-on: macos-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: ${{ env.QT_VERSION }}
+          modules: ${{ env.QT_MODULES }}
+          aqtsource: ${{ env.AQT_SOURCE }}
+          cache: ${{ github.ref_type != 'tag' }}   # vydání se nestaví z cache
+
+      - name: Build, test and package
+        run: QT_DIR="$QT_ROOT_DIR" scripts/build-macos-app.sh --test
+
+      # Proměnné z instalace Qt by zamaskovaly plugin chybějící v balíčku.
+      - name: Check that the packaged app starts
+        run: |
+          env -u QT_PLUGIN_PATH -u QT_ROOT_DIR -u DYLD_FRAMEWORK_PATH -u DYLD_LIBRARY_PATH \
+              dist/PictureViewer.app/Contents/MacOS/PictureViewer "$PWD/resources/icons/icon_next.png" &
+          pid=$!
+          sleep 15
+          kill "$pid"
 
       - name: Upload dmg
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-assets
-          path: PictureViewer-*-macOS-arm64.dmg
+          path: dist/PictureViewer-*-macOS-*.dmg
           if-no-files-found: error
+          retention-days: 1
 
   publish:
     name: Create GitHub Release
-    needs: [build-windows, build-macos]
+    needs: [version, build-windows, smoke-test-windows, build-macos]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -211,18 +260,42 @@ jobs:
       - name: Generate checksums
         working-directory: assets
         run: |
-          sha256sum PictureViewer-Setup.exe PictureViewer-*-macOS-arm64.dmg > SHA256SUMS.txt
+          sha256sum PictureViewer-Setup.exe PictureViewer-*-macOS-*.dmg > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      # Vydaný release je neměnný (immutable releases), soubory do něj už nejde
+      # přidat. Proto nejdřív koncept se všemi soubory a teprve pak zveřejnění.
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.build-windows.outputs.version }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-              assets/PictureViewer-Setup.exe assets/PictureViewer-*-macOS-arm64.dmg \
-              assets/SHA256SUMS.txt \
-              --repo "$GITHUB_REPOSITORY" \
+          tag="$GITHUB_REF_NAME"
+
+          # Zpráva anotovaného tagu; checkout ji nestahuje, proto přes API.
+          prerelease=false
+          read -r type sha < <(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '"\(.object.type) \(.object.sha)"')
+          if [ "$type" = tag ] \
+              && gh api "repos/$GH_REPO/git/tags/$sha" --jq .message | grep -qF '[pre-release]'; then
+            prerelease=true
+          fi
+          echo "Pre-release: $prerelease"
+
+          # Koncept po předchozím neúspěšném běhu; zveřejněné vydání se nemaže.
+          if [ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+            gh release delete "$tag" --yes
+          fi
+
+          files=(assets/PictureViewer-Setup.exe assets/PictureViewer-*-macOS-*.dmg assets/SHA256SUMS.txt)
+          gh release create "$tag" "${files[@]}" --draft --verify-tag --prerelease="$prerelease" \
               --title "PictureViewer $VERSION" \
-              --notes "macOS: the .dmg is for Apple Silicon and is not signed. On first launch right-click the app and choose Open, or run \`xattr -dr com.apple.quarantine /Applications/PictureViewer.app\`." \
+              --notes "Windows: requires Windows 10 version 1809 or later. macOS: requires macOS 14.4 or later (Apple Silicon and Intel). The .dmg is not signed: on first launch use System Settings > Privacy & Security > Open Anyway, or run \`xattr -dr com.apple.quarantine /Applications/PictureViewer.app\`." \
               --generate-notes
+
+          uploaded=$(gh release view "$tag" --json assets --jq '[.assets[] | select(.state == "uploaded")] | length')
+          if [ "$uploaded" -ne "${#files[@]}" ]; then
+            echo "Draft has $uploaded of ${#files[@]} assets, not publishing." >&2
+            exit 1
+          fi
+          gh release edit "$tag" --draft=false

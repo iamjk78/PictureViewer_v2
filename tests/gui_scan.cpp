@@ -67,15 +67,19 @@ void addSortKeyRows()
     QTest::newRow("size") << SortKey::Size;
 }
 
-// Referenční pořadí: řazení nad výpisem úložiště přímým porovnáním jmen
-// (QCollator::compare), bez předpočítaných klíčů.
-QStringList referenceOrder(const QString &folder, SortKey key, bool ascending)
+// První dvojice sousedů ve špatném pořadí podle přímého porovnání jmen
+// (QCollator::compare), prázdné = v pořádku. Pořadí jmen, která se liší jen
+// velikostí písmen nebo nulami („a1“, „A1“, „a01“), závisí na sestavení Qt.
+QString firstDisorder(const QString &folder, const QStringList &paths, SortKey key, bool ascending)
 {
-    std::vector<ListedFile> files;
+    QHash<QString, ListedFile> files;
     listFilesBulk(folder, [&](const ListedFile &file) {
-        files.push_back(file);
+        files.insert(QDir(folder).absoluteFilePath(file.name), file);
         return true;
     });
+    if (files.size() != paths.size() || QSet<QString>(paths.begin(), paths.end()).size() != paths.size()) {
+        return QStringLiteral("jiný počet souborů");
+    }
     const QCollator collator = makeNaturalCollator();
     const auto lessThan = [&](const ListedFile &a, const ListedFile &b) {
         if (key == SortKey::Date) {
@@ -89,14 +93,14 @@ QStringList referenceOrder(const QString &folder, SortKey key, bool ascending)
         }
         return collator.compare(a.name, b.name) < 0;
     };
-    std::sort(files.begin(), files.end(), [&](const ListedFile &a, const ListedFile &b) {
-        return ascending ? lessThan(a, b) : lessThan(b, a);
-    });
-    QStringList paths;
-    for (const ListedFile &file : files) {
-        paths << QDir(folder).absoluteFilePath(file.name);
+    for (qsizetype i = 1; i < paths.size(); ++i) {
+        const ListedFile previous = files.value(paths.at(i - 1));
+        const ListedFile current = files.value(paths.at(i));
+        if (current.name.isEmpty() || (ascending ? lessThan(current, previous) : lessThan(previous, current))) {
+            return previous.name + QStringLiteral(" / ") + current.name;
+        }
     }
-    return paths;
+    return {};
 }
 
 } // namespace
@@ -153,9 +157,9 @@ private slots:
                                          QFileDevice::FileModificationTime));
             }
             for (const bool ascending : {true, false}) {
-                const QStringList expected = referenceOrder(dir.path(), key, ascending);
-                QVERIFY(expected.size() > 300);
-                QCOMPARE(ImageCatalog().loadFolder(dir.path(), true, key, ascending), expected);
+                const QStringList paths = ImageCatalog().loadFolder(dir.path(), true, key, ascending);
+                QVERIFY(paths.size() > 300);
+                QCOMPARE(firstDisorder(dir.path(), paths, key, ascending), QString());
             }
         }
     }
