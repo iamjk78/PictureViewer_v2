@@ -99,7 +99,7 @@ function Test-File([string] $file) {
         if ($p.HasExited) { throw "${name}: the app crashed, exit code $($p.ExitCode)." }
         Write-Host ('{0}: running, content covers {1:P0} of the screen' -f $name, $share)
         if ($share -lt 0.05) {
-            if ($name -like '*.mp4') {
+            if ($name -eq 'sample.mp4') {
                 Write-Host "::warning::$name was not recognized on the screenshot, check it manually."
             } elseif ($name -notlike '*.txt') {
                 throw "${name}: the picture is not visible on the screenshot."
@@ -170,6 +170,9 @@ $files = @(
     New-Sample 'sample.pdf'  { param($p) New-Pdf $p }
     New-Sample 'sample.txt'  { param($p) Set-Content $p 'Příliš žluťoučký kůň úpěl ďábelské ódy.' }
     New-Sample 'sample.mp4'  { param($p) [IO.File]::WriteAllBytes($p, [Convert]::FromBase64String($mp4)) }
+    foreach ($video in 'av1-8bit.webm', 'av1-10bit.mp4') {   # runner nemá AV1 v hardwaru
+        New-Sample $video { param($p) Copy-Item "$PSScriptRoot\..\tests\video-samples\$video" $p }
+    }
 )
 # Projít všechny soubory i po chybě, ať je z jednoho běhu vidět vše.
 $errors = @()

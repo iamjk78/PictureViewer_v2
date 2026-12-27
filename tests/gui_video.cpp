@@ -162,6 +162,29 @@ bool hasFfmpegBackend()
     return QMediaFormat().supportedFileFormats(QMediaFormat::Decode).contains(QMediaFormat::Matroska);
 }
 
+// Barva bodu snímku. Softwarově dekódované 10bitové video (YUV420P10) umí Qt převést
+// na QImage jen přes grafickou kartu, kterou platforma offscreen nemá.
+QColor colorAt(QVideoFrame frame, int x, int y)
+{
+    if (frame.pixelFormat() != QVideoFrameFormat::Format_YUV420P10) {
+        return frame.toImage().pixelColor(x, y);
+    }
+    if (!frame.map(QVideoFrame::ReadOnly)) {
+        return {};
+    }
+    const auto sample = [&frame](int plane, int column, int row) {
+        const uchar *line = frame.bits(plane) + row * frame.bytesPerLine(plane);
+        return reinterpret_cast<const quint16 *>(line)[column] / 4.0;
+    };
+    const double luma = 1.164 * (sample(0, x, y) - 16);   // BT.709, omezený rozsah
+    const double cb = sample(1, x / 2, y / 2) - 128;
+    const double cr = sample(2, x / 2, y / 2) - 128;
+    frame.unmap();
+    const auto clamp = [](double v) { return qBound(0, qRound(v), 255); };
+    return QColor(clamp(luma + 1.793 * cr), clamp(luma - 0.213 * cb - 0.533 * cr),
+                  clamp(luma + 2.112 * cb));
+}
+
 } // namespace
 
 class TestGuiVideo : public QObject
@@ -294,6 +317,46 @@ private slots:
         QCOMPARE(errors.count(), 0);
     }
 
+    // Vzorky z tests/video-samples: vlevo fialová, vpravo zelená. Vydaný balíček
+    // má vlastní avcodec s dekodérem AV1; release.yml ho zkouší s PV_REQUIRE_AV1,
+    // jinde se AV1 bez dekodéru přeskočí.
+    void samplesShowCorrectPicture_data()
+    {
+        QTest::addColumn<QString>("path");
+        const QDir dir(QFINDTESTDATA("video-samples"));
+        const QStringList names = dir.entryList(QDir::Files);
+        QVERIFY(!names.isEmpty());
+        for (const QString &name : names) {
+            QTest::newRow(qPrintable(name)) << dir.filePath(name);
+        }
+    }
+
+    void samplesShowCorrectPicture()
+    {
+        QFETCH(QString, path);
+        QSignalSpy errors(m_player.get(), &VideoPlayer::playbackError);
+        m_player->playFile(path);
+        const bool shown = QTest::qWaitFor([this] { return hasFrame(); }, 10000);
+        if (!shown && QFileInfo(path).fileName().startsWith(QStringLiteral("av1"))
+            && !qEnvironmentVariableIsSet("PV_REQUIRE_AV1")) {
+            QSKIP("Použitý FFmpeg neumí AV1 dekódovat.");
+        }
+        QVERIFY2(shown, errors.isEmpty() ? "bez obrazu" : qPrintable(errors.first().first().toString()));
+
+        const QVideoFrame frame = item()->videoSink()->videoFrame();
+        QCOMPARE(frame.size(), QSize(320, 180));
+        const auto isNear = [](const QColor &c, const QColor &expected) {
+            return qAbs(c.red() - expected.red()) < 45 && qAbs(c.green() - expected.green()) < 45
+                   && qAbs(c.blue() - expected.blue()) < 45;
+        };
+        const QColor left = colorAt(frame, 80, 90);
+        const QColor right = colorAt(frame, 240, 90);
+        QVERIFY2(isNear(left, QColor(200, 30, 150)), qPrintable(left.name()));
+        QVERIFY2(isNear(right, QColor(30, 150, 50)), qPrintable(right.name()));
+        QTRY_VERIFY_WITH_TIMEOUT(media()->position() > 300, 5000);
+        QCOMPARE(errors.count(), 0);
+    }
+
     // Bez dekodéru (AV1 bez podpory v hardwaru) hraje FFmpeg zvuk k černé ploše
     // a žádnou chybu neohlásí — musí ji ohlásit přehrávač. Hardware vypíná main().
     void missingVideoDecoderIsReported()
@@ -405,7 +468,10 @@ private slots:
 
 int main(int argc, char *argv[])
 {
-    qputenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", ",");
+    // S povoleným hardwarem vybírá Qt dekodéry jinak; release.yml zkouší obojí.
+    if (!qEnvironmentVariableIsSet("PV_TEST_HW_DECODING")) {
+        qputenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", ",");
+    }
     return runGuiTests<TestGuiVideo>(argc, argv);
 }
 #include "gui_video.moc"

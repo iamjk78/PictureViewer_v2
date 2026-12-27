@@ -1,0 +1,110 @@
+avcodec/av1dec: refuse to open on devices without an AV1 decoder
+
+Written for PictureViewer against FFmpeg n9.0.2, LGPL-2.1-or-later as the
+original file. Qt Multimedia opens the native (hardware only) AV1 decoder
+whenever any VideoToolbox or D3D11 device exists and falls back to a software
+decoder only if opening fails. Without this check, computers whose GPU cannot
+decode AV1 would never reach libdav1d and the picture would stay black.
+
+--- a/libavcodec/av1dec.c
++++ b/libavcodec/av1dec.c
+@@ -19,8 +19,18 @@
+  */
+ 
+ #include "config_components.h"
++
++#if CONFIG_AV1_VIDEOTOOLBOX_HWACCEL
++#include <VideoToolbox/VideoToolbox.h>
++#endif
++#if CONFIG_AV1_D3D11VA_HWACCEL
++#define COBJMACROS
++#include <initguid.h>
++#include "libavutil/hwcontext_d3d11va.h"
++#endif
+ 
+ #include "libavutil/attributes.h"
++#include "libavutil/hwcontext.h"
+ #include "libavutil/hdr_dynamic_metadata.h"
+ #include "libavutil/film_grain_params.h"
+ #include "libavutil/mastering_display_metadata.h"
+@@ -849,12 +859,80 @@
+     AV1_OBU_TILE_GROUP,
+ };
+ 
++#if CONFIG_AV1_D3D11VA_HWACCEL
++DEFINE_GUID(pv_av1_vld_profile0, 0xb8be4ccb, 0xcf53, 0x46ba,
++            0x8d, 0x59, 0xd6, 0xb8, 0xa6, 0xda, 0x5d, 0x2a);
++
++static int d3d11_supports_av1(AVCodecContext *avctx, AVHWDeviceContext *device)
++{
++    AVD3D11VADeviceContext *d3d11 = device->hwctx;
++    DXGI_FORMAT format = avctx->pix_fmt == AV_PIX_FMT_YUV420P10
++                             ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12;
++    D3D11_VIDEO_DECODER_DESC desc = { 0 };
++    BOOL supported = FALSE;
++    UINT nb_configs = 0;
++
++    if (!d3d11->video_device)
++        return 0;
++    if (FAILED(ID3D11VideoDevice_CheckVideoDecoderFormat(d3d11->video_device,
++                                                         &pv_av1_vld_profile0,
++                                                         format, &supported)) || !supported)
++        return 0;
++
++    desc.Guid         = pv_av1_vld_profile0;
++    desc.SampleWidth  = avctx->width  > 0 ? avctx->width  : 1920;
++    desc.SampleHeight = avctx->height > 0 ? avctx->height : 1080;
++    desc.OutputFormat = format;
++    return SUCCEEDED(ID3D11VideoDevice_GetVideoDecoderConfigCount(d3d11->video_device,
++                                                                  &desc, &nb_configs)) &&
++           nb_configs > 0;
++}
++#endif
++
++/* This decoder cannot decode in software. Refuse to open when the given device
++ * has no AV1 decoder, so that the caller can fall back to libdav1d instead of
++ * failing on every frame. */
++static int hw_device_supports_av1(AVCodecContext *avctx)
++{
++    AVHWDeviceContext *device;
++
++    if (!avctx->hw_device_ctx)
++        return 1;
++    device = (AVHWDeviceContext *)avctx->hw_device_ctx->data;
++    if (device->type != AV_HWDEVICE_TYPE_VIDEOTOOLBOX &&
++        device->type != AV_HWDEVICE_TYPE_D3D11VA)
++        return 1;
++
++    if (avctx->pix_fmt != AV_PIX_FMT_NONE    &&
++        avctx->pix_fmt != AV_PIX_FMT_YUV420P &&
++        avctx->pix_fmt != AV_PIX_FMT_YUV420P10)
++        return 0;
++    /* VideoToolbox on Apple M4 rejects anything smaller. */
++    if ((avctx->width > 0 && avctx->width < 64) || (avctx->height > 0 && avctx->height < 64))
++        return 0;
++
++#if CONFIG_AV1_VIDEOTOOLBOX_HWACCEL
++    if (device->type == AV_HWDEVICE_TYPE_VIDEOTOOLBOX)
++        return VTIsHardwareDecodeSupported(MKBETAG('a','v','0','1'));
++#endif
++#if CONFIG_AV1_D3D11VA_HWACCEL
++    if (device->type == AV_HWDEVICE_TYPE_D3D11VA)
++        return d3d11_supports_av1(avctx, device);
++#endif
++    return 0;
++}
++
+ static av_cold int av1_decode_init(AVCodecContext *avctx)
+ {
+     AV1DecContext *s = avctx->priv_data;
+     AV1RawSequenceHeader *seq;
+     const AVPacketSideData *sd;
+     int ret;
++
++    if (!hw_device_supports_av1(avctx)) {
++        av_log(avctx, AV_LOG_VERBOSE, "The hardware device cannot decode this AV1 stream.\n");
++        return AVERROR(ENOSYS);
++    }
+ 
+     s->avctx = avctx;
+     s->pkt = avctx->internal->in_pkt;

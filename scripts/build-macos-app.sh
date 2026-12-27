@@ -103,6 +103,10 @@ while IFS= read -r binary; do
 done < <(find "$app/Contents" -type f)
 [ "$bad" -eq 0 ] || fail "The bundle is not self-contained."
 
+# release.yml před sestavením vymění avcodec z Qt za vlastní (build-ffmpeg.sh).
+grep -q -- --enable-libdav1d "$app/Contents/Frameworks/libavcodec.63.dylib" \
+    || echo "WARNING: FFmpeg from Qt has no software AV1 decoder, AV1 needs hardware support." >&2
+
 echo "== Disk image"
 version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"
 dmg="$dist/PictureViewer-$version-macOS-$suffix.dmg"
