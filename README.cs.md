@@ -59,7 +59,7 @@ Prohlížeč obrázků, videí a dokumentů pro **macOS** a **Windows** napsaný
   SMB sdílení) aplikace nabídne trvalé smazání s potvrzením
 - **Štítky** — až 5 barevných štítků na soubor; filtrování složky;
   správa (přejmenovat, změnit barvu, smazat) přes pravý klik
-- **Oblíbené složky** — lišta s barevnými tlačítky pro rychlé přepínání;
+- **Oblíbené složky** — panel s barevnými tlačítky pro rychlé přepínání;
   max 10 složek, klik otevře složku, pravý klik odebere
 - **Přesun do složky** — vlastní tlačítka pro tematické roztřídění souborů
   (název, barva, cílová složka); hromadný přesun přes výběr více souborů
@@ -77,11 +77,11 @@ Prohlížeč obrázků, videí a dokumentů pro **macOS** a **Windows** napsaný
   interní složka „Delete“ je vyloučena; zjišťování struktury běží na pozadí
   jen když je panel zapnutý; při každém kliknutí se stav složky ověří znovu,
   takže mezitím smazaná/přejmenovaná složka nezpůsobí chybu
-- **Nastavení a lišty jsou per-profil a ukládají se okamžitě** — každá
-  změna (lišty, zpracování obrázků/videí/PDF, mazání, cache, řazení…) se
+- **Nastavení a panely jsou per-profil a ukládají se okamžitě** — každá
+  změna (panely, zpracování obrázků/videí/PDF, mazání, cache, řazení…) se
   zapíše do configu ihned, ne až při zavření aplikace; přežije i pád nebo
   vynucené ukončení. Po přepnutí profilu nebo návratu z celé obrazovky se vše
-  (lišty i nastavení) obnoví přesně podle aktivního profilu
+  (panely i nastavení) obnoví přesně podle aktivního profilu
 - 5 přepínatelných rozložení UI (Klasický, Filmový pás, Imerzivní, Galerie, Pro)
 - Asynchronní načítání obrázků s RAM cache + disková cache náhledů (nejvýš 1 GB, mažou se
   nejdéle nepoužité)
@@ -124,7 +124,7 @@ Prohlížeč obrázků, videí a dokumentů pro **macOS** a **Windows** napsaný
   na macOS jen otevře stránku s vydáním, nový .dmg si stáhnete ručně
 - **Pamatování velikosti okna** — každý profil obnoví svou polohu a velikost; při jiném rozlišení
   obrazovky se spustí v předvolené velikosti
-- **Jednotný vzhled lišt** — vlastní barevné ikony, jednotná velikost tlačítek,
+- **Jednotný vzhled lišt a panelů** — vlastní barevné ikony, jednotná velikost tlačítek,
   bez orámování a oddělovacích čar; lišta PDF je vždy pod ostatními
 - **Dokovací nabídka (macOS)** — pravý klik nebo dlouhý stisk ikony v Docku
   nabídne „Spustit další“, které otevře novou instanci i přes to, že už jedna běží
