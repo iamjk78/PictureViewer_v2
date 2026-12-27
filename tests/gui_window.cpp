@@ -177,8 +177,10 @@ private slots:
         window.openFile(dir.filePath("missing/x.jpg"));
         QPushButton *down = navButton(window, "▼");
         QVERIFY(down);
-        QTRY_VERIFY(statusMentions(window, QStringLiteral("Chyba při skenování")));
-        QVERIFY(!down->toolTip().contains(QStringLiteral("Zjišťuji")));
+        // Chybu hlásí sken i načítání souboru; která zůstane, záleží na pořadí.
+        QTRY_VERIFY(statusMentions(window, QStringLiteral("Chyba při skenování"))
+                    || statusMentions(window, QStringLiteral("Nepodařilo se načíst")));
+        QTRY_VERIFY(!down->toolTip().contains(QStringLiteral("Zjišťuji")));
     }
 
     // ── Geometrie podle profilu ─────────────────────────────────────────────
