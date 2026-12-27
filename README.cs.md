@@ -43,7 +43,8 @@ Prohlížeč obrázků, videí a dokumentů pro **macOS** a **Windows** napsaný
   se nabízí jako PNG s názvem podle času pořízení a při kolizi jména nabídne
   přepsání nebo přejmenování. Uložený obrázek neobsahuje údaje EXIF. Před
   zahozením neuložených úprav se aplikace zeptá
-- **Vrácení zpět** — `Ctrl+Z` / `⌘Z` vrací po jednom poslední přesuny, ať šly do
+- **Vrácení zpět** — `Ctrl+Z` / `⌘Z` vrátí neuložené úpravy zobrazeného obrázku,
+  bez nich vrací po jednom poslední přesuny, ať šly do
   vlastní složky, nebo do složky Delete; tlačítko Vrátit poslední soubor vrací
   soubory ze složky Delete
 - **Nabídky** — všechny akce jsou i v nabídkách; co se na úzkém okně nevejde na
@@ -217,7 +218,7 @@ C:\Qt\6.12.1\msvc2022_64\bin\windeployqt.exe --release --no-translations build\R
 | `F` | Celá obrazovka |
 | `D` / `Delete` (na Macu i `⌫`) | Smazat nebo přesunout do složky Delete (je-li zapnuto) |
 | `Ctrl+S` / `Ctrl+Shift+S` (`⌘S` / `⌘⇧S`) | Uložit / Uložit jako |
-| `Ctrl+Z` (`⌘Z`) | Vrátit poslední přesun |
+| `Ctrl+Z` (`⌘Z`) | Vrátit neuložené úpravy obrázku, jinak poslední přesun |
 | `Ctrl+A` (`⌘A`) | Vybrat všechny náhledy |
 | `R` | Přejmenovat soubor |
 | `F5` | Znovu načíst složku |

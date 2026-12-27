@@ -829,7 +829,9 @@ void ThumbnailPanel::setCurrentIndex(int index)
 {
     if (index >= 0 && index < count()) {
         scheduleThumbnailUpdate();   // uživatel listuje — zahřívání ustoupí
-        setCurrentRow(index);
+        // Výchozí příkaz by k aktuální položce nechal i dřívější výběr a akce by
+        // zasáhla soubory, které uživatel už neprohlíží.
+        setCurrentRow(index, QItemSelectionModel::ClearAndSelect);
         scrollToItem(item(index));
     }
 }
@@ -925,6 +927,25 @@ QList<int> ThumbnailPanel::selectedIndices() const
     }
     std::sort(result.begin(), result.end());
     return result;
+}
+
+QStringList ThumbnailPanel::selectedPaths() const
+{
+    QStringList result;
+    for (const QListWidgetItem *item : selectedItems()) {
+        result.append(item->data(Qt::UserRole).toString());
+    }
+    return result;
+}
+
+void ThumbnailPanel::setSelectedPaths(const QStringList &paths)
+{
+    clearSelection();
+    for (const QString &path : paths) {
+        if (QListWidgetItem *item = itemForPath(path)) {
+            item->setSelected(true);
+        }
+    }
 }
 
 void ThumbnailPanel::onThumbnailReady(int generation, const QString &path, const QImage &image)

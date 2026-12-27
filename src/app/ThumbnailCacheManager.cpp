@@ -6,12 +6,12 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
-#include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QRegularExpression>
+#include <QSet>
 #include <QThreadPool>
 #include <QtConcurrent>
 #include <algorithm>
@@ -35,16 +35,36 @@ QMutex g_removalMutex;       // úklid a mazání cache neběží současně
 
 } // namespace
 
+namespace {
+
+bool isLink(const QFileInfo &info)
+{
+    return info.isSymLink() || info.isJunction();
+}
+
+// Vlastní náhledy <cacheDir>/ab/*.thumb a nic jiného: kořen volí uživatel a složka
+// cache může být i odkaz jinam.
+QFileInfoList thumbnailsIn(const QString &cacheDir)
+{
+    QFileInfoList result;
+    const QFileInfoList shards = QDir(cacheDir).entryInfoList(
+        {QStringLiteral("[0-9a-f][0-9a-f]")}, QDir::Dirs | QDir::NoSymLinks);
+    for (const QFileInfo &shard : shards) {
+        if (!isLink(shard)) {
+            result += QDir(shard.absoluteFilePath()).entryInfoList(
+                {QStringLiteral("*.thumb")}, QDir::Files | QDir::NoSymLinks);
+        }
+    }
+    return result;
+}
+
+} // namespace
+
 CacheUsage ThumbnailCacheManager::usage(const QString &cacheDir)
 {
     CacheUsage result;
-    if (!QDir(cacheDir).exists()) {
-        return result;
-    }
-    QDirIterator it(cacheDir, QDir::Files, QDirIterator::Subdirectories);
-    while (it.hasNext()) {
-        it.next();
-        result.bytes += it.fileInfo().size();
+    for (const QFileInfo &file : thumbnailsIn(cacheDir)) {
+        result.bytes += file.size();
         ++result.files;
     }
     return result;
@@ -64,7 +84,19 @@ QFuture<bool> ThumbnailCacheManager::clearAsync(const QString &cacheDir)
 {
     return QtConcurrent::run([cacheDir] {
         QMutexLocker lock(&g_removalMutex);
-        return QDir(cacheDir).removeRecursively();
+        bool ok = true;
+        QSet<QString> shards;
+        for (const QFileInfo &file : thumbnailsIn(cacheDir)) {
+            ok = QFile::remove(file.absoluteFilePath()) && ok;
+            shards.insert(file.absolutePath());
+        }
+        for (const QString &shard : std::as_const(shards)) {
+            QDir().rmdir(shard);   // jen prázdnou
+        }
+        if (!isLink(QFileInfo(cacheDir))) {
+            QDir().rmdir(cacheDir);
+        }
+        return ok;
     });
 }
 
@@ -82,12 +114,7 @@ void ThumbnailCacheManager::cleanupIfNeeded(const QString &cacheDir)
     };
     QList<CacheFile> files;
     qint64 totalSize = 0;
-    // Jen vlastní soubory: kořen cache volí uživatel.
-    QDirIterator it(cacheDir, {QStringLiteral("*.thumb")}, QDir::Files | QDir::NoSymLinks,
-                    QDirIterator::Subdirectories);
-    while (it.hasNext()) {
-        it.next();
-        const QFileInfo info = it.fileInfo();
+    for (const QFileInfo &info : thumbnailsIn(cacheDir)) {
         files.append({info.absoluteFilePath(), info.size(), info.lastModified().toSecsSinceEpoch()});
         totalSize += info.size();
     }

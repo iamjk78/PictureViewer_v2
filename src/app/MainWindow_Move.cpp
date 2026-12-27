@@ -36,6 +36,8 @@
 #include <QToolBar>
 #include <QToolButton>
 
+#include <optional>
+
 namespace pictureviewer {
 
 QString MainWindow::pickRandomUnusedMoveColor() const
@@ -339,7 +341,7 @@ bool MainWindow::performSingleMove(const QString &filePath, const QString &targe
 bool MainWindow::companionListIsComplete(const QString &file) const
 {
     // Bez dotazů na úložiště: jen porovnání textů cest.
-    return !m_scanRunning
+    return !m_scanRunning && !m_listIncomplete
         && m_categoryFilterIds.isEmpty()              // filtr štítků = seznam je jen podmnožina
         && m_settingsManager->enableImages()
         && m_settingsManager->enableVideos()          // jinak by v seznamu chyběly páry-videa
@@ -492,6 +494,18 @@ void MainWindow::appendToHistory(QList<MoveGroup> &history, MoveGroup group)
     }
 }
 
+void MainWindow::forgetUndoTargets(const std::function<bool(const QString &)> &gone)
+{
+    for (QList<MoveGroup> *history : {&m_moveHistory, &m_deleteHistory}) {
+        for (MoveGroup &group : *history) {
+            group.removeIf([&gone](const FileMovePair &pair) { return gone(pair.first); });
+        }
+        history->removeIf([](const MoveGroup &group) { return group.isEmpty(); });
+    }
+    updateMoveUndoButtonState();
+    updateRecycleButtonState();
+}
+
 void MainWindow::undoLastGroup(QList<MoveGroup> &history, const QString &notFoundMessage)
 {
     if (history.isEmpty() || m_batchRunning) {
@@ -524,6 +538,7 @@ void MainWindow::undoLastGroup(QList<MoveGroup> &history, const QString &notFoun
     QStringList failed;
     MoveGroup remaining;
     remaining.sequence = group.sequence;
+    std::optional<ScopedFlag> batchFlag(std::in_place, m_batchRunning);
     for (const FileMovePair &pair : group) {
         const QString &movedPath    = pair.first;
         const QString &originalPath = pair.second;
@@ -545,6 +560,8 @@ void MainWindow::undoLastGroup(QList<MoveGroup> &history, const QString &notFoun
             failed.append(QFileInfo(movedPath).fileName());
         }
     }
+
+    batchFlag.reset();
 
     history.removeLast();
     if (!remaining.isEmpty()) {
@@ -585,6 +602,13 @@ void MainWindow::updateMoveUndoButtonState()
 
 void MainWindow::onUndoLast()
 {
+    if (m_batchRunning) {
+        return;
+    }
+    if (undoRevertsEdits()) {
+        revertEdits();
+        return;
+    }
     const int lastMove = m_moveHistory.isEmpty() ? 0 : m_moveHistory.last().sequence;
     const int lastDelete = m_deleteHistory.isEmpty() ? 0 : m_deleteHistory.last().sequence;
     if (lastDelete > lastMove) {
@@ -594,10 +618,19 @@ void MainWindow::onUndoLast()
     }
 }
 
+bool MainWindow::undoRevertsEdits() const
+{
+    // Snímek nemá původní podobu a pod videem z klávesy G není úprava vidět.
+    return m_imageModified && !isCapture() && !m_browsingLocked;
+}
+
 void MainWindow::updateUndoActionState()
 {
     if (m_undoAction) {
-        m_undoAction->setEnabled(!m_moveHistory.isEmpty() || !m_deleteHistory.isEmpty());
+        const bool edits = undoRevertsEdits();
+        m_undoAction->setText(edits ? tr("Vrátit úpravy obrázku")
+                                    : tr("Vrátit poslední přesun (i do Delete)"));
+        m_undoAction->setEnabled(edits || !m_moveHistory.isEmpty() || !m_deleteHistory.isEmpty());
     }
 }
 

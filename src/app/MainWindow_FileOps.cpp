@@ -69,6 +69,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <utility>
 #include <QtConcurrent>
 
 namespace {
@@ -150,6 +151,23 @@ bool renameFileWhenFree(const QString &from, const QString &to)
         return tryWithRetry([&] { return filenaming::renameFile(from, to); });
     }
     return renameWhenFree(from, to) == filenaming::RenameResult::Ok;
+}
+
+// Index souboru v seznamu. Cesta se nemusí shodovat znak po znaku (symlink, jiná
+// normalizace unicode v názvu) — pak se od položky from hledá podle jména.
+int findFile(const QStringList &paths, const QString &path, int from = 0)
+{
+    const auto exact = paths.indexOf(path);
+    if (exact >= 0 || path.isEmpty()) {
+        return static_cast<int>(exact);
+    }
+    const QString name = QFileInfo(path).fileName();
+    for (int i = from; i < paths.size(); ++i) {
+        if (QFileInfo(paths.at(i)).fileName() == name) {
+            return i;
+        }
+    }
+    return -1;
 }
 
 // Prázdné = nechat název originálu; ve stejném formátu by s ním kolidoval.
@@ -319,10 +337,10 @@ void MainWindow::setScanRunning(bool running)
     }
 }
 
-void MainWindow::onScanProgress(int generation, const QStringList &batch)
+void MainWindow::onScanProgress(int generation, const QStringList &newPaths)
 {
-    diag::ScopedTimer timer(QStringLiteral("onScanProgress: dávka %1 souborů (UI)").arg(batch.size()), 50);
-    if (m_shuttingDown || generation != m_scanGeneration || batch.isEmpty()) {
+    diag::ScopedTimer timer(QStringLiteral("onScanProgress: dávka %1 souborů (UI)").arg(newPaths.size()), 50);
+    if (m_shuttingDown || generation != m_scanGeneration || newPaths.isEmpty()) {
         return;
     }
 
@@ -333,9 +351,7 @@ void MainWindow::onScanProgress(int generation, const QStringList &batch)
         m_restoreScanGeneration = -1;
     }
 
-    const bool firstBatch = !m_scanStreamed;
-    m_scanStreamed = true;
-    m_scanStreamedCount += static_cast<int>(batch.size());
+    m_scanStreamedCount += static_cast<int>(newPaths.size());
     m_scanProgressLabel->setText(
         tr("⏳ Načítám složku… %1").arg(fileCountText(m_scanStreamedCount)));
 
@@ -344,6 +360,16 @@ void MainWindow::onScanProgress(int generation, const QStringList &batch)
     if (!m_categoryFilterIds.isEmpty()) {
         return;
     }
+
+    // Upravený soubor z předchozího seznamu: ptát se uprostřed načítání nejde,
+    // nová složka se proto ukáže až na konci (viz onScanComplete).
+    const bool firstBatch = !m_scanStreamed;
+    if (firstBatch && m_imageModified && !isCapture() && m_currentIndex >= 0) {
+        m_heldScanPaths += newPaths;
+        return;
+    }
+    const QStringList batch = std::exchange(m_heldScanPaths, {}) + newPaths;
+    m_scanStreamed = true;
 
     if (firstBatch) {
         // Dávka nahradí případný seznam předchozí složky.
@@ -372,18 +398,13 @@ void MainWindow::onScanProgress(int generation, const QStringList &batch)
         // Požadovaný soubor se zobrazuje už přes displayPathEarly(); jakmile ho
         // dávka přinese, napojit ho na seznam (aktuální index, akce jako
         // mazání či přejmenování), ať s ním jde pracovat před koncem načítání.
-        int idx = m_imagePaths.indexOf(m_requestedFile);
-        if (idx < 0) {
-            const QString name = QFileInfo(m_requestedFile).fileName();
-            for (int i = m_imagePaths.size() - static_cast<int>(batch.size()); i < m_imagePaths.size(); ++i) {
-                if (QFileInfo(m_imagePaths.at(i)).fileName() == name) {
-                    idx = i;
-                    break;
-                }
-            }
-        }
+        const int idx = findFile(m_imagePaths, m_requestedFile,
+                                 static_cast<int>(m_imagePaths.size() - batch.size()));
         if (idx >= 0) {
             m_scanRequestedLocated = true;
+            if (m_reloadedPath == m_requestedFile) {
+                m_reloadedPath = m_imagePaths.at(idx);   // může být zapsaná jinak
+            }
             showScannedImage(idx, m_reloadedPath);
             return;
         }
@@ -396,37 +417,66 @@ void MainWindow::cancelScan()
     if (m_folderScanWorker == nullptr) {
         return;
     }
+    // Úpravy souboru z rušené složky by zmizely s ní (F5 se vrací k témuž souboru).
+    if (!m_scanStreamed && m_imageModified && !isCapture() && m_currentIndex < 0
+        && m_imagePaths.value(m_indexBeforeScan) != m_reloadedPath) {
+        const int generation = m_scanGeneration;
+        if (!askDiscardEdits() || generation != m_scanGeneration || m_folderScanWorker == nullptr) {
+            return;
+        }
+        m_imageModified = false;
+    }
     // Zvýšená generace zajistí, že pozdě doručený výsledek se zahodí; worker
     // sám přestane číst při dalším souboru.
     ++m_scanGeneration;
     m_folderScanWorker->cancel();
     disconnect(m_folderScanWorker, nullptr, this, nullptr);
     m_folderScanWorker = nullptr;
+
+    if (!m_scanStreamed) {
+        abandonScan(tr("Načítání složky zrušeno."));
+    } else {
+        const int count = m_scanStreamedCount;
+        endPartialScan();
+        m_statusLabel->setText(
+            tr("Načítání zrušeno – seznam obsahuje %1 (není úplný ani seřazený, F5 načte složku znovu).")
+                .arg(fileCountText(count)));
+    }
+}
+
+void MainWindow::resetScan()
+{
     m_restoreScanGeneration = -1;
     m_restoreWatchdog->stop();
     hideScanProgress();
     setScanRunning(false);
-
-    // S filtrem štítků se průběžně jen počítá, zobrazená je pořád původní složka.
-    if (m_scanStreamedCount == 0 || !m_categoryFilterIds.isEmpty()) {
-        // Nic se ještě neukázalo — zůstává původní složka.
-        m_currentFolder = m_folderBeforeScan;
-        m_requestedFile.clear();
-        refreshFolderNavData();
-        // Vrátit zobrazení na soubor původní složky (po displayPathEarly je v okně
-        // soubor z té zrušené).
-        if (m_indexBeforeScan >= 0 && m_indexBeforeScan < m_imagePaths.size()) {
-            showScannedImage(m_indexBeforeScan, m_reloadedPath);
-        }
-        m_statusLabel->setText(tr("Načítání složky zrušeno."));
-    } else {
-        m_requestedFile.clear();
-        m_statusLabel->setText(
-            tr("Načítání zrušeno – seznam obsahuje %1 (není úplný ani seřazený, F5 načte složku znovu).")
-                .arg(fileCountText(m_scanStreamedCount)));
-    }
+    m_requestedFile.clear();
+    m_heldScanPaths.clear();
     m_scanStreamed = false;
     m_scanStreamedCount = 0;
+}
+
+void MainWindow::endPartialScan()
+{
+    resetScan();
+    m_listIncomplete = true;
+}
+
+void MainWindow::abandonScan(const QString &status)
+{
+    // S filtrem štítků nebo neuloženými úpravami se průběžně jen počítá,
+    // zobrazená je pořád původní složka.
+    resetScan();
+    m_currentFolder = m_folderBeforeScan;
+    refreshFolderNavData();
+    // Po displayPathEarly je v okně soubor z opuštěné složky — vrátit ten původní.
+    const int index = m_currentIndex >= 0 ? m_currentIndex : m_indexBeforeScan;
+    const QString path = m_imagePaths.value(index);
+    const QString editedPath = m_currentIndex >= 0 ? path : m_reloadedPath;
+    if (!path.isEmpty() && (!m_imageModified || isCapture() || path == editedPath)) {
+        showScannedImage(index, editedPath);
+    }
+    m_statusLabel->setText(status);
 }
 
 void MainWindow::onScanComplete(int generation, const QStringList &scannedPaths)
@@ -457,8 +507,39 @@ void MainWindow::onScanComplete(int generation, const QStringList &scannedPaths)
             m_requestedFile = requestedRenamed.value();
         }
     }
+
+    // Zobrazí se jen soubory skenované složky s vybranými štítky, v jejím pořadí —
+    // databáze štítků zná i cizí a už neexistující.
+    QStringList listed = paths;
+    if (!m_categoryFilterIds.isEmpty()) {
+        const QStringList tagged = m_categoryManager->imagePathsWithAllCategories(m_categoryFilterIds);
+        const QSet<QString> taggedSet(tagged.begin(), tagged.end());
+        listed.removeIf([&taggedSet](const QString &p) { return !taggedSet.contains(p); });
+    }
+
+    if (m_imageModified && scanWouldDropEdits(listed)) {
+        if (m_batchRunning || QApplication::activeModalWidget() != nullptr) {
+            // Uživatel právě rozhoduje o něčem jiném (třeba ukládá).
+            QTimer::singleShot(100, this, [this, generation, scannedPaths] {
+                onScanComplete(generation, scannedPaths);
+            });
+            return;
+        }
+        m_restoreWatchdog->stop();
+        const bool leave = confirmDiscardEdits();
+        if (m_shuttingDown || generation != m_scanGeneration) {
+            return;
+        }
+        if (!leave) {
+            abandonScan(tr("Úpravy zůstaly, otevírání složky bylo zrušeno."));
+            return;
+        }
+    }
+
     m_removedDuringScan.clear();
     m_renamedDuringScan.clear();
+    m_heldScanPaths.clear();
+    m_listIncomplete = false;
     hideScanProgress();
     setScanRunning(false);
     // Při postupném načítání se už nějaký soubor zobrazuje (a uživatel mohl
@@ -466,13 +547,16 @@ void MainWindow::onScanComplete(int generation, const QStringList &scannedPaths)
     // Výjimka: zobrazený soubor vybrala sama aplikace jako "první nalezený" z
     // neseřazené dávky a uživatel od něj neodešel — tehdy se má po seřazení
     // ukázat skutečně první soubor podle jména, ne ten náhodný.
-    const QString shownBeforeSort =
-        m_scanStreamed && m_currentIndex >= 0 && m_currentIndex < m_imagePaths.size()
-            ? m_imagePaths.at(m_currentIndex) : QString();
-    if (m_scanStreamed && m_currentIndex >= 0 && m_currentIndex < m_imagePaths.size()
-        && (m_imagePaths.at(m_currentIndex) != m_scanAutoShownPath || m_imageModified)) {
-        m_requestedFile = m_imagePaths.at(m_currentIndex);
+    // Bez postupného zobrazení je to soubor předchozího seznamu (změna filtru).
+    const QString shownBeforeSort = m_imagePaths.value(m_currentIndex);
+    const bool staysOnShown = m_scanStreamed
+        ? shownBeforeSort != m_scanAutoShownPath || m_imageModified
+        : (m_requestedFile.isEmpty() || m_imageModified) && listed.contains(shownBeforeSort);
+    if (!shownBeforeSort.isEmpty() && staysOnShown) {
+        m_requestedFile = shownBeforeSort;
     }
+    // Seznam se sestaví znovu, výběr udělaný během načítání ale platí dál.
+    const QStringList selection = m_scanStreamed ? m_thumbnailPanel->selectedPaths() : QStringList();
     m_scanAutoShownPath.clear();
     m_scanStreamed = false;
     m_scanRequestedLocated = false;
@@ -505,21 +589,7 @@ void MainWindow::onScanComplete(int generation, const QStringList &scannedPaths)
         updateCategoryFilterButtons();
     }
 
-    if (!m_categoryFilterIds.isEmpty()) {
-        // Filtr štítků vrací cesty z celé databáze (všech složek). Zobrazí se jen
-        // ty, které jsou ve skenované složce, v jejím pořadí — jinak by seznam
-        // obsahoval cizí a už neexistující soubory a ignoroval řazení.
-        const QStringList tagged = m_categoryManager->imagePathsWithAllCategories(m_categoryFilterIds);
-        const QSet<QString> taggedSet(tagged.begin(), tagged.end());
-        m_imagePaths.clear();
-        for (const QString &p : std::as_const(paths)) {
-            if (taggedSet.contains(p)) {
-                m_imagePaths.append(p);
-            }
-        }
-    } else {
-        m_imagePaths = paths;
-    }
+    m_imagePaths = listed;
 
     {
         diag::ScopedTimer panelTimer(QStringLiteral("onScanComplete: thumbnailPanel->loadImages (UI)"), 50);
@@ -541,20 +611,12 @@ void MainWindow::onScanComplete(int generation, const QStringList &scannedPaths)
         m_requestedFile = m_reloadedPath;   // odmítnuté opuštění úprav ho mezitím smazalo
     }
     if (!m_requestedFile.isEmpty()) {
-        int requestedIndex = m_imagePaths.indexOf(m_requestedFile);
-        if (requestedIndex < 0) {
-            // Cesta se nemusí shodovat znak po znaku (symlink, jiná normalizace
-            // unicode v názvu) — zkusit dohledat aspoň podle jména souboru.
-            const QString requestedFileName = QFileInfo(m_requestedFile).fileName();
-            for (int i = 0; i < m_imagePaths.count(); ++i) {
-                if (QFileInfo(m_imagePaths.at(i)).fileName() == requestedFileName) {
-                    requestedIndex = i;
-                    break;
-                }
-            }
-        }
+        const int requestedIndex = findFile(m_imagePaths, m_requestedFile);
         if (requestedIndex >= 0) {
             index = requestedIndex;
+            if (m_reloadedPath == m_requestedFile) {
+                m_reloadedPath = m_imagePaths.at(index);   // může být zapsaná jinak
+            }
         }
         m_requestedFile.clear();
     }
@@ -565,7 +627,7 @@ void MainWindow::onScanComplete(int generation, const QStringList &scannedPaths)
         m_currentIndex = -1;
         showEmptyContent(tr("Žádný soubor neodpovídá zvolenému filtru štítků."));
     } else {
-        showScannedImage(index, shownBeforeSort.isEmpty() ? m_reloadedPath : shownBeforeSort);
+        showScannedImage(index, shownBeforeSort.isEmpty() ? m_reloadedPath : shownBeforeSort, selection);
     }
 
     if (m_rememberLastFolderAction->isChecked()) {
@@ -580,16 +642,13 @@ void MainWindow::onScanError(int generation, const QString &error)
             m_restoreWatchdog->stop();
             m_restoreScanGeneration = -1;
         }
-        hideScanProgress();
-        setScanRunning(false);
-        m_requestedFile.clear();
-        if (m_scanStreamedCount == 0 || !m_categoryFilterIds.isEmpty()) {
-            m_currentFolder = m_folderBeforeScan;
-            if (m_indexBeforeScan >= 0 && m_indexBeforeScan < m_imagePaths.size()) {
-                showScannedImage(m_indexBeforeScan, m_reloadedPath);
-            }
+        const QString status = tr("Chyba při skenování: %1").arg(error);
+        if (m_scanStreamed) {
+            endPartialScan();
+            m_statusLabel->setText(status);
+        } else {
+            abandonScan(status);
         }
-        m_statusLabel->setText(tr("Chyba při skenování: %1").arg(error));
     }
 }
 
@@ -628,8 +687,7 @@ void MainWindow::loadFolder(const QString &requestedFolder)
     diag::markFolderStart(folderPath);
     // Rozběhnuté načítání, které ještě nic neukázalo, není kam se vracet —
     // v okně je pořád seznam ze složky před ním.
-    const bool previousScanUnseen = m_scanRunning
-                                    && (m_scanStreamedCount == 0 || !m_categoryFilterIds.isEmpty());
+    const bool previousScanUnseen = m_scanRunning && !m_scanStreamed;
     if (!previousScanUnseen) {
         m_folderBeforeScan = m_currentFolder;
     }
@@ -639,6 +697,7 @@ void MainWindow::loadFolder(const QString &requestedFolder)
     m_scanStreamed = false;
     m_scanRequestedLocated = false;
     m_scanStreamedCount = 0;
+    m_heldScanPaths.clear();
     setScanRunning(true);
     m_scanProgressLabel->setText(tr("⏳ Načítám složku…"));
     m_scanProgressWidget->show();
@@ -833,7 +892,7 @@ void MainWindow::onRestoreTimeout()
 void MainWindow::navigateTo(int index)
 {
     const QString path = m_imagePaths.value(index);
-    if (path.isEmpty()) {
+    if (path.isEmpty() || m_batchRunning) {   // slideshow by dávce měnila zobrazený soubor
         return;
     }
     if (m_imageModified && !isCapture() && index == m_currentIndex) {
@@ -855,8 +914,18 @@ void MainWindow::navigateTo(int index)
     showImage(static_cast<int>(m_imagePaths.indexOf(path)));
 }
 
-void MainWindow::showScannedImage(int index, const QString &editedPath)
+bool MainWindow::scanWouldDropEdits(const QStringList &listed) const
 {
+    if (isCapture()) {
+        return listed.isEmpty();
+    }
+    return m_currentIndex >= 0 ? !listed.contains(m_imagePaths.value(m_currentIndex))
+                               : findFile(listed, m_reloadedPath) < 0;
+}
+
+void MainWindow::showScannedImage(int index, const QString &editedPath, const QStringList &selection)
+{
+    const QStringList selected = selection.isEmpty() ? m_thumbnailPanel->selectedPaths() : selection;
     // Sken běží na pozadí, takže se na úpravy neptá — nechá je být. Snímek
     // obrazovky k žádnému souboru nepatří, zůstává vždy.
     if (m_imageModified && (isCapture() || m_imagePaths.at(index) == editedPath)) {
@@ -865,6 +934,9 @@ void MainWindow::showScannedImage(int index, const QString &editedPath)
         applyActionStates();
     } else {
         showImage(index);
+    }
+    if (selected.size() > 1) {
+        m_thumbnailPanel->setSelectedPaths(selected);   // udělal ho uživatel, sken ho nesmí zrušit
     }
 }
 
@@ -878,6 +950,12 @@ void MainWindow::showImage(int index)
 
     const QString path = imagePaths.at(index);
     const QString suffix = "." + QFileInfo(path).suffix();
+    // Od teď platí index: další úpravy patří tomuto souboru a dávka ze skenu už
+    // nesmí přeskočit na ten původně vyžádaný.
+    m_reloadedPath.clear();
+    if (m_scanStreamed) {
+        m_requestedFile.clear();
+    }
     m_imageLoader->skipPending();
     // Nestažený soubor z cloudu se nesmí začít číst, ať je jakéhokoli typu.
     m_cloudDownloader->cancel();
@@ -1257,7 +1335,13 @@ int MainWindow::targetIndex() const
 {
     // V mřížce Galerie uživatel míří na zvýrazněnou položku, ne na naposledy otevřenou.
     const bool inGrid = m_galleryGridActive && m_centralStack->currentWidget() == m_thumbnailPanel;
-    return inGrid ? m_thumbnailPanel->currentRow() : m_currentIndex;
+    if (!inGrid) {
+        return m_currentIndex;
+    }
+    // Ctrl+klik umí aktuální položku odznačit — platí jen zvýrazněné.
+    const QList<int> selected = m_thumbnailPanel->selectedIndices();
+    return selected.contains(m_thumbnailPanel->currentRow()) ? m_thumbnailPanel->currentRow()
+                                                             : selected.value(0, -1);
 }
 
 bool MainWindow::askDiscardEdits()
@@ -1292,7 +1376,13 @@ bool MainWindow::revertEdits()
     if (!askDiscardEdits()) {
         return false;
     }
-    showImage(m_currentIndex);
+    if (m_currentIndex >= 0) {
+        showImage(m_currentIndex);
+    } else {   // soubor zobrazený ještě před výpisem jeho složky
+        m_imageModified = false;
+        displayPathEarly(m_reloadedPath);
+        applyActionStates();
+    }
     return true;
 }
 
@@ -1457,7 +1547,9 @@ QStringList MainWindow::selectedOrCurrentFiles() const
 {
     // Výběr 2+ náhledů (Ctrl/Shift+klik) má přednost — ta nenavigují, takže
     // výběr může obsahovat jiné soubory než ten zobrazený. Jinak jen aktuální.
-    const QList<int> selected = m_thumbnailPanel->selectedIndices();
+    // Skrytý panel (celá obrazovka) výběr neukazuje, tam platí jen zobrazený soubor.
+    const QList<int> selected = m_thumbnailPanel->isVisible() ? m_thumbnailPanel->selectedIndices()
+                                                              : QList<int>();
     QStringList files;
     if (selected.size() > 1) {
         for (int idx : selected) {
@@ -1681,6 +1773,7 @@ void MainWindow::deleteImageToTrash(const QStringList &activeFiles)
         }
         if (removed) {
             ThumbnailCacheManager::removeThumbnails(thumbs);
+            forgetUndoTargets([&filePath](const QString &path) { return path == filePath; });
         } else {
             m_statusLabel->setText(tr("Nepodařilo se odstranit soubor: %1").arg(filePath));
         }
@@ -1858,25 +1951,30 @@ void MainWindow::renameCurrentImage()
     // obrázek a video je jeho pár — po přejmenování se má pustit ono, ne obrázek.
     const QString playingPath = m_videoPlayer->currentPath();
     const bool videoWasPlaying = stopVideoIfPlaying();
+    // Rozběhnuté dekódování by se dokončilo pod starým názvem.
+    const bool imageLoading = filesToRename.contains(m_pendingDisplayPath);
     const bool documentReleased = releaseDisplayedDocument();
 
     QStringList failed;
 
     // Skupina se přejmenuje celá, nebo vůbec: po neúspěchu se hotové vrátí.
     QList<int> done;
-    for (int i = 0; i < filesToRename.size(); ++i) {
-        if (renameFileWhenFree(filesToRename.at(i), targetPaths.at(i))) {
-            done.append(i);
-            continue;
-        }
-        failed.append(QFileInfo(filesToRename.at(i)).fileName());
-        for (int j = static_cast<int>(done.size()) - 1; j >= 0; --j) {
-            const int index = done.at(j);
-            if (filenaming::renameFile(targetPaths.at(index), filesToRename.at(index))) {
-                done.removeAt(j);
+    {
+        ScopedFlag batchFlag(m_batchRunning);
+        for (int i = 0; i < filesToRename.size(); ++i) {
+            if (renameFileWhenFree(filesToRename.at(i), targetPaths.at(i))) {
+                done.append(i);
+                continue;
             }
+            failed.append(QFileInfo(filesToRename.at(i)).fileName());
+            for (int j = static_cast<int>(done.size()) - 1; j >= 0; --j) {
+                const int index = done.at(j);
+                if (filenaming::renameFile(targetPaths.at(index), filesToRename.at(index))) {
+                    done.removeAt(j);
+                }
+            }
+            break;
         }
-        break;
     }
 
     for (const int i : std::as_const(done)) {
@@ -1884,6 +1982,18 @@ void MainWindow::renameCurrentImage()
         const QString &newPath = targetPaths.at(i);
         m_imageLoader->invalidate(oldPath);
         m_imageLoader->invalidate(newPath);
+        // Pod kterýmkoli z obou názvů mohl být jiný soubor — jeho otisk ani
+        // miniatura se nesmí přenést na tento.
+        if (m_fileStamps) {
+            m_fileStamps->remove(oldPath);
+            m_fileStamps->remove(newPath);
+        }
+        ThumbnailCacheManager::removeThumbnails(cachedThumbnails(newPath));
+        if (m_videoThumbnailWorker != nullptr) {
+            m_videoThumbnailWorker->forget(oldPath);
+            m_videoThumbnailWorker->forget(newPath);
+        }
+        forgetUndoTargets([&newPath](const QString &path) { return path == newPath; });
         // „Vrátit“ musí najít soubor pod novým názvem.
         for (QList<MoveGroup> *history : {&m_moveHistory, &m_deleteHistory}) {
             for (MoveGroup &group : *history) {
@@ -1937,15 +2047,27 @@ void MainWindow::renameCurrentImage()
             pathToPlay = targetPaths.at(playedIndex);
         }
         m_videoPlayer->playFile(pathToPlay);
-    } else if (documentReleased && m_currentIndex >= 0 && m_currentIndex < m_imagePaths.size()) {
-        showImage(m_currentIndex);   // znovu zobrazit PDF / GIF (už pod novým názvem)
+    } else if ((documentReleased || imageLoading) && m_currentIndex >= 0 && m_currentIndex < m_imagePaths.size()) {
+        showImage(m_currentIndex);   // znovu zobrazit už pod novým názvem
     }
+}
+
+bool MainWindow::refuseUnseenFolder()
+{
+    if (!m_scanRunning || m_scanStreamed) {
+        return false;
+    }
+    m_statusLabel->setText(tr("Složka se ještě načítá, zkuste to za chvíli."));
+    return true;
 }
 
 void MainWindow::onDeleteFolder()
 {
     if (m_batchRunning) {
         return;   // probíhá hromadná operace (na macOS jde menu i přes dialog průběhu)
+    }
+    if (refuseUnseenFolder()) {
+        return;
     }
     // Složka Delete se smaže i když je aktuální složka prázdná (m_imagePaths.isEmpty()).
     // Použijeme m_currentFolder místo odvozování cesty z m_imagePaths.
@@ -2024,12 +2146,7 @@ void MainWindow::onDeleteFolder()
         if (removed) {
             m_statusLabel->setText(tr("Složka Delete byla smazána."));
             const QString deleteFolderPrefix = deleteFolderPath + "/";
-            // Soubory ve skupině sdílí jednu složku Delete — stačí zkontrolovat
-            // první záznam. Fyzicky smazané skupiny odstranit z historie undo.
-            m_deleteHistory.removeIf([&](const MoveGroup &group) {
-                return !group.isEmpty() && group.first().first.startsWith(deleteFolderPrefix);
-            });
-            updateRecycleButtonState();
+            forgetUndoTargets([&](const QString &path) { return path.startsWith(deleteFolderPrefix); });
         } else {
             m_statusLabel->setText(tr("Nepodařilo se smazat složku Delete."));
         }
@@ -2038,7 +2155,7 @@ void MainWindow::onDeleteFolder()
 
 void MainWindow::onDeleteCurrentFolder()
 {
-    if (m_currentFolder.isEmpty() || m_batchRunning) {
+    if (m_currentFolder.isEmpty() || m_batchRunning || refuseUnseenFolder()) {
         return;
     }
 
@@ -2154,6 +2271,7 @@ void MainWindow::onDeleteCurrentFolder()
     }
 
     ThumbnailCacheManager::removeThumbnails(thumbs);
+    forgetUndoTargets([&](const QString &path) { return path.startsWith(folderPrefix); });
     m_imageModified = false;   // smazáno i s obrázkem
     const QString deletedName = QFileInfo(folderToDelete).fileName();
     if (permanently && m_categoryManager) {
@@ -2390,6 +2508,7 @@ void MainWindow::applyActionStates()
         btn->setEnabled(s.moveToFolder);
     }
     updateCategoryButtonStates();
+    updateUndoActionState();
 
     updatePdfToolbarVisibility(s.pdfToolbar);
     if (m_fitControlsWidget) {
@@ -2426,13 +2545,17 @@ bool MainWindow::saveImageToPath(const QString &targetPath, const QImage &image,
     const int encoderQuality = format == "jpeg" ? (quality >= 0 ? quality : 92)
                                : format == "webp" ? quality : -1;
     // Dřívější podoba souboru nemá v cache zůstat; klíč se zjistí z ještě starého souboru.
-    const QStringList thumbs = QFile::exists(targetPath) ? cachedThumbnails(targetPath) : QStringList();
+    const bool existed = QFile::exists(targetPath);
+    const QStringList thumbs = existed ? cachedThumbnails(targetPath) : QStringList();
     // Zápis přes dočasný soubor: při chybě (plný disk, přerušení) originál zůstane.
     if (!saveImageAtomically(format == "jpeg" ? flattenedOnWhite(img) : img, targetPath,
                              format.constData(), encoderQuality)) {
         QMessageBox::critical(this, tr("Chyba ukládání"),
             tr("Soubor se nepodařilo uložit:\n%1").arg(shownName(targetPath)));
         return false;
+    }
+    if (!existed) {
+        forgetUndoTargets([&targetPath](const QString &path) { return path == targetPath; });
     }
     m_imageLoader->invalidate(targetPath);
     if (m_fileStamps) {
@@ -2588,6 +2711,7 @@ void MainWindow::onResizeImage()
     }
     stopSlideshowIfRunning();
     const QString currentPath = hasCurrentFile ? m_imagePaths.at(m_currentIndex) : QString();
+    const QString displayedStamp = m_shownStamp;
 
     // "Beze změny formátu" (a tím i přepsání originálu) je jen pro soubor, jehož
     // formát umíme zapsat — HEIC apod. by se přepsal jiným formátem.
@@ -2613,7 +2737,17 @@ void MainWindow::onResizeImage()
         // Během dialogů běží smyčka událostí — mohlo se zobrazit něco jiného.
         if (!confirmed || !m_pendingDisplayPath.isEmpty() || m_currentIndex < 0
             || m_currentIndex >= m_imagePaths.size()
-            || m_imagePaths.at(m_currentIndex) != currentPath || !stillSameFile(currentPath)) {
+            || m_imagePaths.at(m_currentIndex) != currentPath) {
+            return;
+        }
+        // Změněný soubor se pod dialogem mohl znovu načíst — displayed je pak starší než on.
+        if (m_shownStamp != displayedStamp) {
+            QMessageBox::warning(this, tr("Nelze přepsat"),
+                tr("Soubor %1 se mezitím na disku změnil a zobrazil se znovu. Zkontrolujte ho "
+                   "a změnu velikosti zopakujte.").arg(shownName(QFileInfo(currentPath).fileName())));
+            return;
+        }
+        if (!stillSameFile(currentPath)) {
             return;
         }
         targetPath = currentPath;
