@@ -8,6 +8,8 @@
 #include <QFileInfo>
 
 #include <atomic>
+#include <filesystem>
+#include <system_error>
 
 #ifdef Q_OS_MACOS
 #include <fcntl.h>
@@ -33,6 +35,12 @@ bool listWithDirIterator(const QString &directory,
 {
     const QDir dir(directory);
     if (!dir.exists()) {
+        return false;
+    }
+    // QDirIterator chybu nehlásí — složka bez přístupu by vypadala jako prázdná.
+    std::error_code error;
+    const std::filesystem::directory_iterator probe(QFileInfo(directory).filesystemAbsoluteFilePath(), error);
+    if (error) {
         return false;
     }
     QDir::Filters filters = QDir::Files | QDir::NoDotAndDotDot;

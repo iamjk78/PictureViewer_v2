@@ -299,7 +299,7 @@ bool ProfileManager::createProfile(const QString &name, bool copyFromActive)
 
     const QString dir = profileDir(name);
     if (!QDir().mkpath(dir)) {
-        m_lastError = QStringLiteral("Nelze vytvořit adresář profilu.");
+        m_lastError = QStringLiteral("Nelze vytvořit složku profilu.");
         return false;
     }
 
@@ -352,7 +352,7 @@ bool ProfileManager::renameProfile(const QString &oldName, const QString &newNam
     const QString newDir = m_profilesDir + QStringLiteral("/") + newName;
     if (QDir(oldDir).exists()) {
         if (!QDir().rename(oldDir, newDir)) {
-            m_lastError = QStringLiteral("Nelze přejmenovat adresář profilu.");
+            m_lastError = QStringLiteral("Nelze přejmenovat složku profilu.");
             return false;
         }
     } else {
@@ -392,7 +392,7 @@ bool ProfileManager::deleteProfile(const QString &name)
 
     const QString dir = m_profilesDir + QStringLiteral("/") + name;
     if (!isPathInsideProfilesDir(dir)) {
-        m_lastError = QStringLiteral("Neplatná cesta profilu — smazání zrušeno.");
+        m_lastError = QStringLiteral("Neplatná cesta profilu – smazání zrušeno.");
         return false;
     }
     // Kolize vzniklá ve starší verzi: adresář patří i jinému profilu — jen

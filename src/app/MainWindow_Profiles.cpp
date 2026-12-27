@@ -10,6 +10,7 @@
 #include "app/CategoryManager.hpp"
 #include "app/ImageView.hpp"
 #include "app/SettingsManager.hpp"
+#include "app/ThumbnailCacheManager.hpp"
 #include "app/ThumbnailPanel.hpp"
 #include "core/DiagLog.hpp"
 #include "app/VideoPlayer.hpp"
@@ -172,6 +173,7 @@ void MainWindow::switchProfile(const QString &profileName)
     setScanRunning(false);
     m_scanStreamed = false;
     m_scanStreamedCount = 0;
+    m_heldScanPaths.clear();
 
     // Zastavit případné přehrávání videa — starý profil končí a VideoPlayer
     // nesmí zůstat aktivním widgetem nad daty nového profilu.
@@ -207,7 +209,7 @@ void MainWindow::switchProfile(const QString &profileName)
     m_currentIndex = -1;
     m_currentFolder.clear();
     // showEmptyContent místo pouhého clearImage(): uklidí i druh obsahu a stav akcí.
-    showEmptyContent(tr("Vyber složku s obrázky."));
+    showEmptyContent(tr("Vyberte složku se soubory."));
     // loadImages({}) místo pouhého clear() — clear() by smazal položky, ale
     // ponechal by zastaralé ukazatele v interní mapě cesta→položka; loadImages()
     // uklidí obojí konzistentně (a bumpne generaci proti pozdě doručeným miniaturám).
@@ -386,7 +388,7 @@ void MainWindow::manageProfiles()
         // na Windows by přejmenování složky selhalo, na macOS by aplikace dál
         // zapisovala do staré cesty a vznikl by osiřelý profil.
         if (old == m_profileManager->activeProfile()) {
-            showError(tr("Aktivní profil nelze přejmenovat — nejdřív přepni na jiný profil."));
+            showError(tr("Aktivní profil nelze přejmenovat – nejdřív přepněte na jiný profil."));
             return;
         }
         bool ok = false;
@@ -439,12 +441,12 @@ void MainWindow::manageProfiles()
         // po smazání duplikovala switchProfile() a opakovaně na něco zapomínala
         // (zrušení skenu, cache miniatur). Nejdřív se tedy musí přepnout jinam.
         if (name == m_profileManager->activeProfile()) {
-            showError(tr("Aktivní profil nelze smazat — nejdřív přepni na jiný profil."));
+            showError(tr("Aktivní profil nelze smazat – nejdřív přepněte na jiný profil."));
             return;
         }
         const auto reply = QMessageBox::question(
             &dialog, tr("Smazat profil"),
-            tr("Opravdu smazat profil \"%1\" a všechna jeho data?").arg(shownName(name)),
+            tr("Opravdu smazat profil „%1“ a všechna jeho data?").arg(shownName(name)),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
         if (reply != QMessageBox::Yes) {
             return;
@@ -453,9 +455,8 @@ void MainWindow::manageProfiles()
         if (m_profileManager->deleteProfile(name)) {
             // Složku může sdílet profil lišící se jen velikostí písmen.
             const bool shared = m_profileManager->profiles().contains(name, Qt::CaseInsensitive);
-            if (!shared && !QFileInfo(cacheDir).isSymLink()
-                && cacheDir.endsWith(QStringLiteral("/PictureViewerThumbs/") + name)) {
-                QDir(cacheDir).removeRecursively();
+            if (!shared && cacheDir.endsWith(QStringLiteral("/PictureViewerThumbs/") + name)) {
+                ThumbnailCacheManager::clearAsync(cacheDir);
             }
             fillList();
             refreshProfileMenu();

@@ -287,7 +287,7 @@ void MainWindow::setupEmptyHint()
     m_emptyHint->setObjectName(QStringLiteral("emptyHint"));
     auto *layout = new QVBoxLayout(m_emptyHint);
     layout->setSpacing(12);
-    auto *text = new QLabel(tr("Otevřete složku nebo obrázek, nebo je sem přetáhněte."), m_emptyHint);
+    auto *text = new QLabel(tr("Otevřete složku nebo soubor, nebo je sem přetáhněte."), m_emptyHint);
     text->setAlignment(Qt::AlignCenter);
     // Plocha obrázku i mřížka jsou tmavé v obou motivech.
     text->setStyleSheet(QStringLiteral("color: #d6d6d6;"));

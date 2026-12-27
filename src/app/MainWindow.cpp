@@ -23,6 +23,8 @@
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
+#include <QSet>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QDebug>
 #include <QStandardPaths>
@@ -44,6 +46,8 @@
 #include <QScreen>
 #include <QCursor>
 #include "core/DiagLog.hpp"
+#include "core/ImageSaveFormat.hpp"
+#include "core/CzechPlural.hpp"
 #include "core/FileNaming.hpp"
 #include <QDesktopServices>
 #include <QElapsedTimer>
@@ -126,8 +130,8 @@ MainWindow::MainWindow(QWidget *parent)
     , m_fullscreenAction(new QAction(tr("Celá obrazovka (F)"), this))
     , m_rememberLastFolderAction(new QAction(tr("Zapamatovat poslední složku"), this))
     , m_togglePanelAction(nullptr)
-    , m_enableDeleteImageAction(new QAction(tr("Odstranění obrázku"), this))
-    , m_enableMoveToDeleteAction(new QAction(tr("Přesunutí obrázku do složky Delete"), this))
+    , m_enableDeleteImageAction(new QAction(tr("Mazání souborů do koše"), this))
+    , m_enableMoveToDeleteAction(new QAction(tr("Přesun souborů do složky Delete"), this))
     , m_askConfirmationAction(new QAction(tr("Ptát se na potvrzení"), this))
     , m_enablePdfProcessingAction(new QAction(tr("Zpracovávat PDF soubory"), this))
     , m_deleteFolderAction(new QAction(this))
@@ -139,7 +143,7 @@ MainWindow::MainWindow(QWidget *parent)
     m_categoryManager = std::make_unique<CategoryManager>(
         m_profileManager->dbPath(m_profileManager->activeProfile()));
 
-    m_deleteFolderAction->setToolTip(tr("Smazání složky Delete"));
+    m_deleteFolderAction->setToolTip(tr("Smazat složku Delete"));
     connect(m_deleteFolderAction, &QAction::triggered, this, &MainWindow::onDeleteFolder);
 
     // Odlišné od m_deleteFolderAction výše (maže jen interní podsložku "Delete") —
@@ -148,10 +152,10 @@ MainWindow::MainWindow(QWidget *parent)
     m_deleteCurrentFolderAction->setToolTip(tr("Smazat celou aktuální složku (do koše)"));
     connect(m_deleteCurrentFolderAction, &QAction::triggered, this, &MainWindow::onDeleteCurrentFolder);
 
-    m_deletePictureAction->setToolTip(tr("Smazání obrázku"));
+    m_deletePictureAction->setToolTip(tr("Smazat soubor"));
     connect(m_deletePictureAction, &QAction::triggered, this, &MainWindow::deleteOrMoveCurrentImage);
 
-    m_renameImageAction->setToolTip(tr("Přejmenování obrázku (R)"));
+    m_renameImageAction->setToolTip(tr("Přejmenovat soubor (R)"));
     m_renameImageAction->setShortcut(QKeySequence("R"));
     connect(m_renameImageAction, &QAction::triggered, this, &MainWindow::renameCurrentImage);
 
@@ -246,7 +250,7 @@ MainWindow::MainWindow(QWidget *parent)
                         .arg(m_currentIndex + 1)
                         .arg(m_imagePaths.size());
                 }
-                m_statusLabel->setText(text);
+                setFileStatus(text);
             });
 
     // Debounce spuštění videa — viz komentář u m_videoSwitchTimer v MainWindow.hpp.
@@ -304,11 +308,13 @@ MainWindow::MainWindow(QWidget *parent)
     // Dokud se načítá prohlížený obrázek, zahřívání cache miniatur stojí.
     connect(m_imageLoader, &ImageLoader::busyChanged, m_thumbnailPanel, &ThumbnailPanel::setViewerBusy);
     connect(m_imageView, &ImageView::contextMenuRequested, this, &MainWindow::showImageContextMenu);
-    connect(m_thumbnailPanel, &QListWidget::currentRowChanged, this, [this] {
+    const auto updateGridTarget = [this] {
         if (m_galleryGridActive) {
             updateCategoryButtonStates();
         }
-    });
+    };
+    connect(m_thumbnailPanel, &QListWidget::currentRowChanged, this, updateGridTarget);
+    connect(m_thumbnailPanel, &QListWidget::itemSelectionChanged, this, updateGridTarget);
     connect(m_imageView, &ImageView::pdfLoaded, this, [this] { applyActionStates(); });
     connect(m_imageView, &ImageView::animationLoaded, this, &MainWindow::onAnimationLoaded);
     connect(m_imageView, &ImageView::pdfLoadFailed, this, &MainWindow::onPdfLoadFailed);
@@ -318,7 +324,7 @@ MainWindow::MainWindow(QWidget *parent)
 
     startStartupCleanups();
 
-    connect(m_thumbnailPanel, &ThumbnailPanel::imageSelected, this, &MainWindow::showImage);
+    connect(m_thumbnailPanel, &ThumbnailPanel::imageSelected, this, &MainWindow::navigateTo);
     connect(m_slideshowController, &SlideshowController::nextImageRequested, this, &MainWindow::showNextImage);
     setupDock();
     setupToolbar();
@@ -541,6 +547,12 @@ void MainWindow::cancelAllWorkers()
 // By the time exec() returns, the thread pool is completely idle.
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    if (m_batchRunning) {
+        // Dávka by běžela dál bez okna, kde ji jde sledovat a zrušit.
+        m_statusLabel->setText(tr("Nejdřív počkejte na dokončení operace se soubory, nebo ji zrušte."));
+        event->ignore();
+        return;
+    }
     if (!confirmDiscardEdits()) {
         event->ignore();
         return;
@@ -714,11 +726,11 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
         event->accept();
         return;
     case Qt::Key_Up:
-        showImage(0);
+        navigateTo(0);
         event->accept();
         return;
     case Qt::Key_Down:
-        showImage(m_imagePaths.size() - 1);
+        navigateTo(m_imagePaths.size() - 1);
         event->accept();
         return;
     case Qt::Key_PageDown:
@@ -908,6 +920,11 @@ void MainWindow::onMoveCompanionToggled(bool checked)
 
 void MainWindow::onEnablePdfProcessingToggled(bool checked)
 {
+    if (!m_currentFolder.isEmpty() && !confirmDiscardEdits()) {
+        QSignalBlocker blocker(m_enablePdfProcessingAction);
+        m_enablePdfProcessingAction->setChecked(!checked);
+        return;
+    }
     m_settingsManager->setEnablePdfProcessing(checked);
 
     if (!m_currentFolder.isEmpty()) {
@@ -917,6 +934,11 @@ void MainWindow::onEnablePdfProcessingToggled(bool checked)
 
 void MainWindow::onEnableImagesToggled(bool checked)
 {
+    if (!m_currentFolder.isEmpty() && !confirmDiscardEdits()) {
+        QSignalBlocker blocker(m_enableImagesAction);
+        m_enableImagesAction->setChecked(!checked);
+        return;
+    }
     m_settingsManager->setEnableImages(checked);
 
     if (!m_currentFolder.isEmpty()) {
@@ -926,6 +948,11 @@ void MainWindow::onEnableImagesToggled(bool checked)
 
 void MainWindow::onEnableVideosToggled(bool checked)
 {
+    if (!m_currentFolder.isEmpty() && !confirmDiscardEdits()) {
+        QSignalBlocker blocker(m_enableVideosAction);
+        m_enableVideosAction->setChecked(!checked);
+        return;
+    }
     m_settingsManager->setEnableVideos(checked);
 
     if (!m_currentFolder.isEmpty()) {
@@ -1071,7 +1098,7 @@ void MainWindow::showPreviousImage()
     }
 
     const int nextIndex = (m_currentIndex - 1 + m_imagePaths.size()) % m_imagePaths.size();
-    showImage(nextIndex);
+    navigateTo(nextIndex);
 }
 
 void MainWindow::showNextImage()
@@ -1081,13 +1108,16 @@ void MainWindow::showNextImage()
     }
 
     const int nextIndex = (m_currentIndex + 1) % m_imagePaths.size();
-    showImage(nextIndex);
+    navigateTo(nextIndex);
 }
 
 void MainWindow::toggleSlideshow()
 {
     // Klávesa S sem míří i při zakázaném tlačítku (není co promítat).
     if (!m_slideshowController->isRunning() && !m_toggleSlideshowAction->isEnabled()) {
+        return;
+    }
+    if (!m_slideshowController->isRunning() && !revertEdits()) {
         return;
     }
     m_slideshowController->toggle();
@@ -1111,24 +1141,15 @@ void MainWindow::stopSlideshowIfRunning()
     m_toggleSlideshowAction->setToolTip(tr("Spustit slideshow (S)"));
 }
 
-QString MainWindow::filesPhrase(int count)
-{
-    // České skloňování: 1 soubor, 2–4 soubory, 5+ souborů.
-    if (count == 1) {
-        return tr("1 soubor");
-    }
-    return count >= 5 ? tr("%1 souborů").arg(count) : tr("%1 soubory").arg(count);
-}
-
 bool MainWindow::confirmBatchWhileLoading(const QString &verb, int count)
 {
     if (!m_scanRunning) {
         return true;
     }
     QMessageBox box(QMessageBox::Warning, tr("Složka se ještě načítá"),
-                    tr("Složka se ještě načítá — seznam souborů není úplný a na pomalém "
+                    tr("Složka se ještě načítá – seznam souborů není úplný a na pomalém "
                        "úložišti bude tato operace výrazně pomalejší.\n\n"
-                       "Opravdu chceš teď %1 %2?").arg(verb, filesPhrase(count)),
+                       "Opravdu chcete teď %1 %2?").arg(verb, fileCountText(count)),
                     QMessageBox::NoButton, this);
     QPushButton *proceed = box.addButton(tr("Pokračovat"), QMessageBox::AcceptRole);
     QPushButton *cancel = box.addButton(tr("Zrušit"), QMessageBox::RejectRole);
@@ -1142,16 +1163,16 @@ bool MainWindow::showDeleteConfirmationDialog(int count)
     QString title;
     QString message;
 
-    const QString files = filesPhrase(count);
+    const QString files = fileCountText(count);
 
     if (m_settingsManager->enableDeleteImage()) {
-        title = count > 1 ? tr("Smazat soubory") : tr("Smazat obrázek");
-        message = count > 1 ? tr("Opravdu chceš smazat %1?").arg(files)
-                            : tr("Opravdu chceš smazat tento obrázek?");
+        title = count > 1 ? tr("Smazat soubory") : tr("Smazat soubor");
+        message = count > 1 ? tr("Opravdu chcete smazat %1?").arg(files)
+                            : tr("Opravdu chcete smazat tento soubor?");
     } else if (m_settingsManager->enableMoveToDelete()) {
-        title = count > 1 ? tr("Přesunout soubory") : tr("Přesunout obrázek");
-        message = count > 1 ? tr("Opravdu chceš přesunout %1 do Delete?").arg(files)
-                            : tr("Opravdu chceš přesunout tento obrázek do Delete?");
+        title = count > 1 ? tr("Přesunout soubory") : tr("Přesunout soubor");
+        message = count > 1 ? tr("Opravdu chcete přesunout %1 do složky Delete?").arg(files)
+                            : tr("Opravdu chcete přesunout tento soubor do složky Delete?");
     } else {
         return false;
     }
@@ -1167,8 +1188,8 @@ bool MainWindow::showDeleteConfirmationDialog(int count)
     return result == QMessageBox::Yes;
 }
 
-QString MainWindow::runSaveAsDialog(const QString &originalPath, const QString &targetExtension,
-                                    const QString &defaultBaseName)
+QString MainWindow::runSaveAsDialog(const QString &originalPath, const QString &proposedExtension,
+                                    const QString &defaultBaseName, bool offerFormats)
 {
     // Snímek pořízený bez otevřené složky žádný originál nemá — nabídnout
     // systémovou složku Obrázky, ne pracovní adresář procesu.
@@ -1190,6 +1211,26 @@ QString MainWindow::runSaveAsDialog(const QString &originalPath, const QString &
     layout->addWidget(nameLabel);
     auto *nameEdit = new QLineEdit(origBase, &dlg);
     layout->addWidget(nameEdit);
+
+    QComboBox *formatCombo = nullptr;
+    if (offerFormats) {
+        layout->addWidget(new QLabel(tr("Formát:"), &dlg));
+        formatCombo = new QComboBox(&dlg);
+        formatCombo->setAccessibleName(tr("Formát"));
+        QSet<QByteArray> offered;
+        for (const QString &extension : {proposedExtension, QStringLiteral("jpg"), QStringLiteral("png"),
+                                         QStringLiteral("webp"), QStringLiteral("tiff"), QStringLiteral("bmp")}) {
+            QByteArray format = writableFormatForPath(QStringLiteral("x.") + extension);
+            if (format == "tif") {
+                format = "tiff";
+            }
+            if (!format.isEmpty() && !offered.contains(format)) {
+                offered.insert(format);
+                formatCombo->addItem(QString::fromLatin1(format).toUpper(), extension);
+            }
+        }
+        layout->addWidget(formatCombo);
+    }
 
     layout->addSpacing(8);
 
@@ -1229,6 +1270,8 @@ QString MainWindow::runSaveAsDialog(const QString &originalPath, const QString &
     if (dlg.exec() != QDialog::Accepted || selectedDir.isEmpty()) {
         return {};
     }
+    const QString targetExtension = formatCombo != nullptr ? formatCombo->currentData().toString()
+                                                           : proposedExtension;
 
     // Sestavit cílovou cestu — odstranit případnou příponu ze vstupu, pokud
     // odpovídá cílové (jinak jde o tečku jako součást názvu, ne příponu —
@@ -1269,7 +1312,7 @@ QString MainWindow::runSaveAsDialog(const QString &originalPath, const QString &
 
         QMessageBox box(this);
         box.setWindowTitle(tr("Soubor existuje"));
-        box.setText(tr("Soubor '%1' již existuje.").arg(targetName));
+        box.setText(tr("Soubor „%1“ již existuje.").arg(targetName));
         box.setIcon(QMessageBox::Question);
         QPushButton *btnOverwrite = box.addButton(tr("Přepsat"), QMessageBox::AcceptRole);
         QPushButton *btnRename    = box.addButton(tr("Přejmenovat"), QMessageBox::ActionRole);
@@ -1344,11 +1387,10 @@ void MainWindow::setupMenu(const QList<QAction *> &panelToggles)
 
     // ── Úpravy ────────────────────────────────────────────────────────────────
     QMenu *editMenu = menuBar()->addMenu(tr("Ú&pravy"));
-    // Na liště Přesun zůstane jen šipka (iconText), v nabídce je popisek.
-    m_moveUndoAction->setText(tr("Vrátit poslední přesun"));
-    m_moveUndoAction->setIconText(QStringLiteral("↩"));
-    m_moveUndoAction->setShortcut(QKeySequence::Undo);
-    editMenu->addAction(m_moveUndoAction);
+    m_undoAction = editMenu->addAction(QString(), this,
+                                       &MainWindow::onUndoLast);
+    m_undoAction->setShortcut(QKeySequence::Undo);
+    updateUndoActionState();
     editMenu->addSeparator();
     editMenu->addActions({m_rotateLeftAction, m_rotateRightAction, m_cropAction});
     editMenu->addSeparator();
@@ -1413,7 +1455,7 @@ void MainWindow::setupMenu(const QList<QAction *> &panelToggles)
     });
 
     // Zkratky musí platit i se skrytou lištou a nabídkou (celá obrazovka).
-    addActions({m_saveAction, m_saveAsAction, m_moveUndoAction, selectAllAction,
+    addActions({m_saveAction, m_saveAsAction, m_undoAction, selectAllAction,
                 m_resetZoomAction, zoomInAction, zoomOutAction});
 
     // ── Profily ──────────────────────────────────────────────────────────────
@@ -1515,7 +1557,12 @@ void MainWindow::setupMenu(const QList<QAction *> &panelToggles)
         action->setData(id);
         action->setCheckable(true);
         action->setChecked(m_settingsManager->documentTypeEnabled(id));
-        connect(action, &QAction::toggled, this, [this, id](bool checked) {
+        connect(action, &QAction::toggled, this, [this, id, action](bool checked) {
+            if (!m_currentFolder.isEmpty() && !confirmDiscardEdits()) {
+                QSignalBlocker blocker(action);
+                action->setChecked(!checked);
+                return;
+            }
             m_settingsManager->setDocumentTypeEnabled(id, checked);
             if (!m_currentFolder.isEmpty()) {
                 loadFolder(m_currentFolder);
@@ -1531,7 +1578,7 @@ void MainWindow::setupMenu(const QList<QAction *> &panelToggles)
     QMenu *helpMenu = menuBar()->addMenu(tr("&Nápověda"));
     helpMenu->addAction(tr("O programu"), this, [this] { HelpDialog::showAbout(this); })
         ->setMenuRole(QAction::AboutRole);
-    helpMenu->addAction(tr("Přehled tlačítek toolbaru"), this, [this] { HelpDialog::showToolbarGuide(this); });
+    helpMenu->addAction(tr("Přehled tlačítek lišt"), this, [this] { HelpDialog::showToolbarGuide(this); });
     helpMenu->addSeparator();
     helpMenu->addAction(tr("Podporované formáty"),   this, [this] { HelpDialog::showFormats(this);   });
     helpMenu->addAction(tr("Klávesové zkratky"),     this, [this] { HelpDialog::showShortcuts(this); });
@@ -1593,7 +1640,7 @@ void MainWindow::setupThumbnailCacheMenu(QMenu *settingsMenu)
 
     cacheMenu->addAction(tr("Vybrat složku pro cache…"), this, [this] {
         const QString folder = QFileDialog::getExistingDirectory(
-            this, tr("Vybrat složku pro cache miniatur"),
+            this, tr("Vybrat složku pro cache náhledů"),
             m_settingsManager->thumbnailCacheRoot());
         if (folder.isEmpty()) {
             return;
@@ -1606,7 +1653,7 @@ void MainWindow::setupThumbnailCacheMenu(QMenu *settingsMenu)
                 m_settingsManager->thumbnailCacheEnabled(),
                 m_settingsManager->effectiveThumbnailCacheDir());
         }
-        m_statusLabel->setText(tr("Cache miniatur: %1")
+        m_statusLabel->setText(tr("Cache náhledů: %1")
                                    .arg(m_settingsManager->effectiveThumbnailCacheDir()));
     });
 
@@ -1622,7 +1669,7 @@ void MainWindow::clearThumbnailCache(QAction *clearAction)
 {
     const QString cacheDir = m_settingsManager->effectiveThumbnailCacheDir();
     clearAction->setEnabled(false);
-    m_statusLabel->setText(tr("Zjišťuji velikost cache miniatur…"));
+    m_statusLabel->setText(tr("Zjišťuji velikost cache náhledů…"));
     ThumbnailCacheManager::usageAsync(cacheDir).then(this, [this, clearAction, cacheDir](CacheUsage usage) {
         clearAction->setEnabled(true);
         // Zavírání, hromadná operace nebo jiný profil: dotaz už nedává smysl.
@@ -1637,22 +1684,22 @@ void MainWindow::clearThumbnailCache(QAction *clearAction)
         }
         const int result = QMessageBox::question(
             this,
-            tr("Vymazat cache miniatur"),
-            tr("Smazat %1 souborů (%2 MB) ze složky\n%3?")
-                .arg(usage.files)
+            tr("Vymazat cache náhledů"),
+            tr("Smazat %1 (%2 MB) ze složky\n%3?")
+                .arg(fileCountText(usage.files))
                 .arg(QString::number(usage.bytes / (1024.0 * 1024.0), 'f', 1))
                 .arg(cacheDir),
             QMessageBox::Yes | QMessageBox::No,
             QMessageBox::No);
         if (result != QMessageBox::Yes) {
-            m_statusLabel->setText(tr("Cache miniatur zůstala."));
+            m_statusLabel->setText(tr("Cache náhledů zůstala."));
             return;
         }
         clearAction->setEnabled(false);
-        m_statusLabel->setText(tr("Mažu cache miniatur…"));
+        m_statusLabel->setText(tr("Mažu cache náhledů…"));
         ThumbnailCacheManager::clearAsync(cacheDir).then(this, [this, clearAction](bool ok) {
             clearAction->setEnabled(true);
-            m_statusLabel->setText(ok ? tr("Cache miniatur byla vymazána.")
+            m_statusLabel->setText(ok ? tr("Cache náhledů byla vymazána.")
                                       : tr("Cache se nepodařilo úplně vymazat."));
         });
     });
@@ -1692,22 +1739,30 @@ void MainWindow::setupUpdateChecker()
         QMessageBox::warning(this, tr("Aktualizace"), error);
     });
 
-    connect(m_updateChecker, &UpdateChecker::installerReady, this, [this] {
-        // Na neuložené úpravy se ptát dřív, než instalátor začne aplikaci zavírat.
-        if (confirmDiscardEdits()) {
-            m_updateChecker->launchInstaller();
-        } else {
-            if (m_updateProgressDialog) {
-                m_updateProgressDialog->close();
-            }
-            m_statusLabel->setText(tr("Aktualizace odložena. Spustíte ji znovu z nabídky Nápověda."));
-        }
-    });
+    connect(m_updateChecker, &UpdateChecker::installerReady, this, &MainWindow::onInstallerReady);
 
     connect(m_updateChecker, &UpdateChecker::installerStarted, this, [this] {
         // Instalátor běží — ukončit aplikaci, aby mohl přepsat soubory.
         close();
     });
+}
+
+void MainWindow::onInstallerReady()
+{
+    if (m_batchRunning) {
+        // Instalátor aplikaci zavírá, uprostřed operace se soubory to nejde.
+        QTimer::singleShot(200, this, &MainWindow::onInstallerReady);
+        return;
+    }
+    // Na neuložené úpravy se ptát dřív, než instalátor začne aplikaci zavírat.
+    if (confirmDiscardEdits()) {
+        m_updateChecker->launchInstaller();
+    } else {
+        if (m_updateProgressDialog) {
+            m_updateProgressDialog->close();
+        }
+        m_statusLabel->setText(tr("Aktualizace odložena. Spustíte ji znovu z nabídky Nápověda."));
+    }
 }
 
 void MainWindow::scheduleStartupUpdateCheck()

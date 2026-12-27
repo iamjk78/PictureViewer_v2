@@ -33,9 +33,9 @@ void NewCategoryDialog::setupUI()
     QVBoxLayout *mainLayout = new QVBoxLayout(this);
 
     // Jméno kategorie
-    mainLayout->addWidget(new QLabel(tr("Jméno štítku:")));
+    mainLayout->addWidget(new QLabel(tr("Název štítku:")));
     m_nameEdit = new QLineEdit();
-    m_nameEdit->setAccessibleName(tr("Jméno štítku"));
+    m_nameEdit->setAccessibleName(tr("Název štítku"));
     m_nameEdit->setPlaceholderText(tr("Např. Dovolená"));
     mainLayout->addWidget(m_nameEdit);
 
@@ -89,7 +89,7 @@ void NewCategoryDialog::setupUI()
 
     connect(okBtn, &QPushButton::clicked, this, [this] {
         if (m_nameEdit->text().trimmed().isEmpty()) {
-            QMessageBox::warning(this, tr("Chyba"), tr("Zadejte jméno štítku"));
+            QMessageBox::warning(this, tr("Chyba"), tr("Zadejte název štítku"));
             return;
         }
         accept();

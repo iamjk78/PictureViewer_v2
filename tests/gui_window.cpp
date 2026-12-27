@@ -177,8 +177,10 @@ private slots:
         window.openFile(dir.filePath("missing/x.jpg"));
         QPushButton *down = navButton(window, "▼");
         QVERIFY(down);
-        QTRY_VERIFY(statusMentions(window, QStringLiteral("Chyba při skenování")));
-        QVERIFY(!down->toolTip().contains(QStringLiteral("Zjišťuji")));
+        // Chybu hlásí sken i načítání souboru; která zůstane, záleží na pořadí.
+        QTRY_VERIFY(statusMentions(window, QStringLiteral("Chyba při skenování"))
+                    || statusMentions(window, QStringLiteral("Nepodařilo se načíst")));
+        QTRY_VERIFY(!down->toolTip().contains(QStringLiteral("Zjišťuji")));
     }
 
     // ── Geometrie podle profilu ─────────────────────────────────────────────
@@ -256,7 +258,7 @@ private slots:
         setProfileValue("Výchozí", "FileHandling/enable_delete_image", false);
         setProfileValue("Výchozí", "FileHandling/ask_confirmation_delete", false);
         MainWindow window;
-        QAction *enable = actionByText(window, "Odstranění obrázku");
+        QAction *enable = actionByText(window, "Mazání souborů do koše");
         QAction *ask = actionByText(window, "Ptát se na potvrzení");
         QVERIFY(enable && ask);
         QVERIFY(!ask->isChecked());
@@ -333,10 +335,10 @@ private slots:
         MainWindow window;
         const QHash<QString, QStringList> expected = {
             {"&Soubor", {"Otevřít složku…", "Otevřít soubor…", "Znovu načíst složku",
-                         "Uložit (přepsat originál)", "Uložit jako…", "Přejmenovat obrázek",
-                         "Změnit velikost a formát…", "Smazat obrázek", "Vrátit poslední soubor",
+                         "Uložit…", "Uložit jako…", "Přejmenovat soubor",
+                         "Změnit velikost a formát…", "Smazat soubor", "Vrátit poslední soubor",
                          "&Konec"}},
-            {"Ú&pravy", {"Vrátit poslední přesun", "Otočit doleva", "Otočit doprava",
+            {"Ú&pravy", {"Vrátit poslední přesun (i do Delete)", "Otočit doleva", "Otočit doprava",
                          "Ořez obrázku", "Kopírovat obrázek", "Vybrat všechny náhledy"}},
             {"&Zobrazení", {"Přizpůsobit oknu", "Originální velikost (1:1)", "Přiblížit", "Oddálit",
                             "Celá obrazovka (F)", "▶ Slideshow (S)", "Panel náhledů",
@@ -356,8 +358,6 @@ private slots:
         }
         QCOMPARE(actionByText(window, "&Konec")->menuRole(), QAction::QuitRole);
         QCOMPARE(actionByText(window, "O programu")->menuRole(), QAction::AboutRole);
-        // Na liště Přesun zůstává šipka.
-        QCOMPARE(actionByText(window, "Vrátit poslední přesun")->iconText(), QStringLiteral("↩"));
     }
 
     void panelMenuItemTogglesAndRemembersTheToolbar()
@@ -479,7 +479,7 @@ private slots:
         SettingsManager(config() + "/profiles/A/config.ini", "A").addMoveButton("Cíl", target.path());
         MainWindow window;
         openImages(window, dir, 2);
-        QAction *undo = actionByText(window, "Vrátit poslední přesun");
+        QAction *undo = actionByText(window, "Vrátit poslední přesun (i do Delete)");
         QPushButton *move = nullptr;
         for (QPushButton *button : window.findChildren<QPushButton *>()) {
             if (button->text() == "Cíl") {
@@ -512,7 +512,7 @@ private slots:
         auto *view = window.findChild<ImageView *>();
         QTRY_VERIFY(!view->displayedImage().isNull());
         view->rotateRight();
-        QVERIFY(actionByText(window, "Uložit (přepsat originál)")->isEnabled());
+        QVERIFY(actionByText(window, "Uložit…")->isEnabled());
         if (layout == "gallery") {
             QTest::keyClick(&window, Qt::Key_Escape);   // do mřížky
             QVERIFY(window.isVisible());

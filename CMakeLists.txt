@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.21)
 # a propisuje se i do LSMinimumSystemVersion v Info.plist.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "14.4" CACHE STRING "Minimum macOS version")
 
-project(PictureViewer VERSION 0.36 LANGUAGES CXX)
+project(PictureViewer VERSION 0.37 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

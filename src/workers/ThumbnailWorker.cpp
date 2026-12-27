@@ -214,11 +214,7 @@ std::optional<QImage> ThumbnailWorker::loadThumbnail(const QString &path) const
     }
 
     if (!cacheFile.isEmpty() && !thumbnail.isNull()) {
-        QDir().mkpath(QFileInfo(cacheFile).absolutePath());
-        // JPEG pro fotky (10–20 kB), PNG jen při průhlednosti
-        if (saveImageAtomically(thumbnail, cacheFile, thumbnail.hasAlphaChannel() ? "PNG" : "JPG", 90)) {
-            ThumbnailCacheManager::noteCacheWrite(m_diskCacheDir, cacheFile);
-        }
+        ThumbnailCacheManager::store(m_diskCacheDir, cacheFile, thumbnail);
     }
 
     return thumbnail;
@@ -246,10 +242,7 @@ bool ThumbnailWorker::warmOne(const QString &path) const
         return false;
     }
     ++diag::thumb().generated;
-    QDir().mkpath(QFileInfo(cacheFile).absolutePath());
-    if (saveImageAtomically(thumbnail, cacheFile, thumbnail.hasAlphaChannel() ? "PNG" : "JPG", 90)) {
-        ThumbnailCacheManager::noteCacheWrite(m_diskCacheDir, cacheFile);
-    }
+    ThumbnailCacheManager::store(m_diskCacheDir, cacheFile, thumbnail);
     return true;
 }
 

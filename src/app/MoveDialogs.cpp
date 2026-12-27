@@ -1,4 +1,6 @@
 #include "app/MoveDialogs.hpp"
+
+#include "core/CzechPlural.hpp"
 #include "core/DisplayName.hpp"
 
 #include "app/PredefinedColors.hpp"
@@ -188,19 +190,19 @@ void MoveConflictDialog::setupUI(const QString &activePath, const QString &targe
     QVBoxLayout *mainLayout = new QVBoxLayout(this);
 
     mainLayout->addWidget(new QLabel(hasCompanions
-        ? tr("V cílové složce už existuje soubor se stejným názvem jako '%1'"
+        ? tr("V cílové složce už existuje soubor se stejným názvem jako „%1“"
              " nebo některý z jeho párových souborů.").arg(shownName(activeInfo.fileName()))
-        : tr("Soubor '%1' už v cílové složce existuje.").arg(shownName(activeInfo.fileName()))));
+        : tr("Soubor „%1“ už v cílové složce existuje.").arg(shownName(activeInfo.fileName()))));
 
     mainLayout->addSpacing(10);
 
-    QLabel *fromLabel = new QLabel(tr("<b>Z adresáře</b><br>%1").arg(shownName(sourceFolder)));
+    QLabel *fromLabel = new QLabel(tr("<b>Ze složky</b><br>%1").arg(shownName(sourceFolder)));
     fromLabel->setWordWrap(true);
     mainLayout->addWidget(fromLabel);
 
     mainLayout->addSpacing(6);
 
-    QLabel *toLabel = new QLabel(tr("<b>Do adresáře</b><br>%1").arg(shownName(targetFolder)));
+    QLabel *toLabel = new QLabel(tr("<b>Do složky</b><br>%1").arg(shownName(targetFolder)));
     toLabel->setWordWrap(true);
     mainLayout->addWidget(toLabel);
 
@@ -211,7 +213,7 @@ void MoveConflictDialog::setupUI(const QString &activePath, const QString &targe
         const QFileInfo targetInfo(targetPath);
 
         mainLayout->addSpacing(10);
-        mainLayout->addWidget(new QLabel(tr("<b>%1 '%2'</b><br>%3")
+        mainLayout->addWidget(new QLabel(tr("<b>%1 „%2“</b><br>%3")
             .arg(label, shownName(info.fileName()), fileInfoSummary(info))));
         mainLayout->addWidget(new QLabel(targetInfo.exists()
             ? tr("V cíli už existuje:<br>%1").arg(fileInfoSummary(targetInfo))
@@ -231,10 +233,15 @@ void MoveConflictDialog::setupUI(const QString &activePath, const QString &targe
 
     if (hasCompanions) {
         mainLayout->addSpacing(6);
+        const int pairs = static_cast<int>(companionPaths.size());
         mainLayout->addWidget(new QLabel(
-            tr("Stejný základ jména (jen s vlastní příponou) se použije i na %1"
-               " párový soubor, aby zůstaly jmény spárované.", "", companionPaths.size())
-                .arg(companionPaths.size())));
+            czechPlural(pairs, tr("Stejný základ jména (jen s vlastní příponou) se použije i na %1"
+                                  " párový soubor, aby zůstaly jmény spárované."),
+                        tr("Stejný základ jména (jen s vlastní příponou) se použije i na %1"
+                           " párové soubory, aby zůstaly jmény spárované."),
+                        tr("Stejný základ jména (jen s vlastní příponou) se použije i na %1"
+                           " párových souborů, aby zůstaly jmény spárované."))
+                .arg(pairs)));
     }
 
     mainLayout->addSpacing(15);
@@ -300,7 +307,7 @@ CompanionActionDialog::CompanionActionDialog(const QString &activeName,
     QVBoxLayout *mainLayout = new QVBoxLayout(this);
 
     mainLayout->addWidget(new QLabel(
-        tr("K souboru '%1' byly ve stejné složce nalezeny související soubory:")
+        tr("K souboru „%1“ byly ve stejné složce nalezeny související soubory:")
             .arg(shownName(activeName))));
 
     QLabel *listLabel = new QLabel(shownName(QStringLiteral("• ") + companionNames.join(QStringLiteral("\n• "))));
@@ -314,8 +321,8 @@ CompanionActionDialog::CompanionActionDialog(const QString &activeName,
 
     QHBoxLayout *buttonLayout = new QHBoxLayout();
     QPushButton *allBtn    = new QPushButton(tr("%1 vše").arg(verb.left(1).toUpper() + verb.mid(1)));
-    QPushButton *activeBtn = new QPushButton(tr("Jen '%1'").arg(activeName));
-    QPushButton *cancelBtn = new QPushButton(tr("Storno"));
+    QPushButton *activeBtn = new QPushButton(tr("Jen „%1“").arg(activeName));
+    QPushButton *cancelBtn = new QPushButton(tr("Zrušit"));
 
     connect(allBtn, &QPushButton::clicked, this, [this] {
         m_choice = Choice::All;

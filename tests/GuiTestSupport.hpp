@@ -286,6 +286,18 @@ inline void removeTestConfig()
     }
 }
 
+// Přetažení složky nebo souboru do okna. Bez předchozího DragEnter by se událost
+// k oknu nedostala.
+inline void dropFolder(MainWindow &window, const QString &path)
+{
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(path)});
+    QDragEnterEvent enter(QPoint(5, 5), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&window, &enter);
+    QDropEvent drop(QPointF(5, 5), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&window, &drop);
+}
+
 // Testovací umístění konfigurace, pro každý program a část vlastní — testy pak
 // můžou běžet souběžně a nesahají na skutečné nastavení uživatele.
 inline void setupTestConfig()

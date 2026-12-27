@@ -14,8 +14,6 @@
 
 #ifdef Q_OS_UNIX
 #include <sys/stat.h>
-#endif
-#ifdef Q_OS_MACOS
 #include <unistd.h>
 #endif
 
@@ -193,14 +191,26 @@ private slots:
         QCOMPARE(runScan(dir.filePath("neexistuje"), key).events, QStringList({"error", "finished"}));
     }
 
-    void unreadableFolderIsReportedAsError_data() { addSortKeyRows(); }
+    void unreadableFolderIsReportedAsError_data()
+    {
+        QTest::addColumn<SortKey>("key");
+        QTest::addColumn<bool>("disableBulk");
+        for (const bool disabled : {false, true}) {
+            const QByteArray way = disabled ? " fallback" : " bulk";
+            QTest::newRow("name" + way) << SortKey::Name << disabled;
+            QTest::newRow("date" + way) << SortKey::Date << disabled;
+        }
+    }
     void unreadableFolderIsReportedAsError()
     {
-#ifdef Q_OS_MACOS
+#ifdef Q_OS_UNIX
         if (::geteuid() == 0) {
             QSKIP("root ignoruje práva");
         }
         QFETCH(SortKey, key);
+        QFETCH(bool, disableBulk);
+        setBulkListingDisabledForTesting(disableBulk);
+        const auto reset = qScopeGuard([] { setBulkListingDisabledForTesting(false); });
         QTemporaryDir dir;
         const QString locked = dir.filePath("locked");
         QVERIFY(QDir().mkdir(locked));
@@ -210,7 +220,7 @@ private slots:
         });
         QCOMPARE(runScan(locked, key).events, QStringList({"error", "finished"}));
 #else
-        QSKIP("nečitelnou složku hlásí jen výpis přes getattrlistbulk");
+        QSKIP("práva složky se ve Windows takhle odebrat nedají");
 #endif
     }
 

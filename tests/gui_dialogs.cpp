@@ -244,7 +244,7 @@ private slots:
 
         CompanionActionDialog companions(QStringLiteral("a.jpg"), {QStringLiteral("a.mp4")},
                                          QStringLiteral("smazat"), true);
-        QCOMPARE(defaultButton(&companions)->text(), QStringLiteral("Storno"));
+        QCOMPARE(defaultButton(&companions)->text(), QStringLiteral("Zrušit"));
     }
 
     // Vstupy bez viditelného popisku musí mít accessibleName.

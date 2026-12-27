@@ -1,4 +1,6 @@
 #include "app/FolderDeleteDialog.hpp"
+
+#include "core/CzechPlural.hpp"
 #include "core/DisplayName.hpp"
 
 #include <QDialogButtonBox>
@@ -26,7 +28,10 @@ FolderDeleteConfirmDialog::FolderDeleteConfirmDialog(const QString &folderPath,
     mainLayout->addWidget(pathLabel);
 
     mainLayout->addSpacing(10);
-    mainLayout->addWidget(new QLabel(tr("Obsahuje %1 položek:", "", entries.size()).arg(entries.size())));
+    const int count = static_cast<int>(entries.size());
+    mainLayout->addWidget(new QLabel(czechPlural(count, tr("Obsahuje %1 položku:"),
+                                                 tr("Obsahuje %1 položky:"),
+                                                 tr("Obsahuje %1 položek:")).arg(count)));
 
     QListWidget *list = new QListWidget(this);
     list->addItems(entries);
