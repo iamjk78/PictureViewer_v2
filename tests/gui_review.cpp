@@ -173,6 +173,9 @@ private:
             QFile::copy(first, dir + QStringLiteral("/f%1.jpg").arg(i, 4, 10, QLatin1Char('0')));
         }
         if (!suffix.isEmpty()) {
+            // Lichý soubor na začátku: Windows vypisují podle jména a hranice dávky
+            // by jinak nikdy nerozdělila pár.
+            writeDummy(dir + QStringLiteral("/a") + suffix);
             for (int i = 0; i < kManyFiles; ++i) {
                 writeDummy(dir + QStringLiteral("/f%1").arg(i, 4, 10, QLatin1Char('0')) + suffix);
             }
