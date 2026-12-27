@@ -206,10 +206,6 @@ private:
     // toolbar si ho předává explicitně, sekundární používají tuto hodnotu.
     void addFullscreenPinAction(QToolBar *toolbar, const QString &toolbarId,
                                 int buttonSize = kMainToolbarIconSize);
-    // Přidá widget do toolbaru tak, aby skončil PŘED špendlíkem (ten musí
-    // zůstat úplně vpravo). Používat pro veškerý dynamicky přestavovaný obsah
-    // toolbarů — přímé addWidget() by ho přilepilo až za špendlík.
-    QAction *addToolbarContent(QToolBar *toolbar, QWidget *widget);
     // count = kolik souborů se maže — dialog u hromadného mazání musí říct
     // počet, jinak by tvrdil "tento obrázek" a uživatel by netušil, že jde o výběr.
     bool showDeleteConfirmationDialog(int count = 1);
@@ -452,7 +448,7 @@ private:
     bool m_galleryGridActive = false;        // panel je v centrálním stacku (režim Galerie)
     QStackedWidget *m_centralStack = nullptr;
     QToolBar *m_mainToolbar = nullptr;
-    // Toolbar → akce roztahovací mezery před špendlíkem (viz addToolbarContent).
+    // Toolbar → akce roztahovací mezery před špendlíkem.
     QHash<QToolBar*, QAction*> m_pinSpacerActions;
     QToolBar *m_favoritesToolbar = nullptr;    // Sekundární toolbar pro oblíbené složky
     QList<QPushButton*> m_favoriteButtons;     // dynamická tlačítka oblíbených složek

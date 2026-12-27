@@ -176,7 +176,7 @@ private slots:
     void buttonsThatDoNotFitStayReachable()
     {
         QTemporaryDir dir;
-        prepare(dir.path(), 10, 10, 0);
+        prepare(dir.path(), 10, 10, 10);
         makeImages(dir.path(), 1);
         CategoryManager manager(profileDir() + QStringLiteral("/categories.db"));
         for (const Category &category : manager.allCategories().mid(0, 5)) {
@@ -193,6 +193,7 @@ private slots:
 
         for (const auto &[name, first, last] :
              {std::tuple{"favoritesToolbar", "Oblíbená 1", "Oblíbená 10"},
+              std::tuple{"moveToolbar", "Přesun 1", "Přesun 10"},
               std::tuple{"categoriesToolbar", "Štítek číslo 1", "Štítek číslo 9"}}) {
             auto *toolbar = window.findChild<QToolBar *>(name);
             auto *extension = toolbar->findChild<QToolButton *>("qt_toolbar_ext_button");

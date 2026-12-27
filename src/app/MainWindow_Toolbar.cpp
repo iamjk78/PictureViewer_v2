@@ -513,7 +513,7 @@ void MainWindow::addFullscreenPinAction(QToolBar *toolbar, const QString &toolba
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     // Zapamatovat si akci mezery — dynamicky přestavovaný obsah (tlačítka
     // štítků/filtru/přesunu) se musí vkládat PŘED ni, jinak skončí až za
-    // špendlíkem a ten pak vypadá "posunutý doleva" (viz addToolbarContent()).
+    // špendlíkem a ten pak vypadá "posunutý doleva".
     m_pinSpacerActions.insert(toolbar, toolbar->addWidget(spacer));
 
     // Dvě hotové ikony místo emoji 📌 — barvu emoji glyfu nelze přes QSS měnit,
@@ -548,17 +548,6 @@ void MainWindow::addFullscreenPinAction(QToolBar *toolbar, const QString &toolba
     } else {
         applyToolbarButtonSize(pinButton, buttonSize);
     }
-}
-
-QAction *MainWindow::addToolbarContent(QToolBar *toolbar, QWidget *widget)
-{
-    // Vložit PŘED roztahovací mezeru se špendlíkem (viz addFullscreenPinAction),
-    // aby nový obsah skončil vlevo od špendlíku, ne za ním. Toolbar bez
-    // špendlíku (ještě nezaregistrovaný) obsah prostě přidá na konec.
-    if (QAction *spacerAction = m_pinSpacerActions.value(toolbar)) {
-        return toolbar->insertWidget(spacerAction, widget);
-    }
-    return toolbar->addWidget(widget);
 }
 
 void MainWindow::refreshFavoriteButtons()
