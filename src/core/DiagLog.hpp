@@ -11,8 +11,9 @@
 namespace pictureviewer::diag {
 
 // Otevře soubor logu pro tento běh aplikace (jeden soubor na proces, žádné
-// přepisování cizího logu) a smaže nejstarší, ať jich zůstane nejvýš keepFiles.
-void start(const QString &directory, int keepFiles = 10);
+// přepisování cizího logu) a smaže nejstarší, ať jich zůstane nejvýš keepFiles
+// a dohromady (i s rostoucím novým) nejvýš keepFiles × 10 MB.
+void start(const QString &directory, int keepFiles = 5);
 void stop();
 bool active();
 QString logFilePath();
