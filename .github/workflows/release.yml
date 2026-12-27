@@ -281,9 +281,13 @@ jobs:
           # Zpráva anotovaného tagu; checkout ji nestahuje, proto přes API.
           prerelease=false
           read -r type sha < <(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq '"\(.object.type) \(.object.sha)"')
-          if [ "$type" = tag ] \
-              && gh api "repos/$GH_REPO/git/tags/$sha" --jq .message | grep -qF '[pre-release]'; then
-            prerelease=true
+          if [ "$type" = tag ]; then
+            # Samostatné přiřazení: při chybě API krok skončí, místo aby předběžné
+            # vydání zveřejnil jako běžné.
+            message=$(gh api "repos/$GH_REPO/git/tags/$sha" --jq .message)
+            if grep -qF '[pre-release]' <<< "$message"; then
+              prerelease=true
+            fi
           fi
           echo "Pre-release: $prerelease"
 
