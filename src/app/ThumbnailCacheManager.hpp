@@ -19,12 +19,12 @@ struct CacheUsage {
 class ThumbnailCacheManager
 {
 public:
-    // Velikost a počet souborů cache; prochází celou složku.
+    // Velikost a počet náhledů v cache; prochází celou složku.
     static CacheUsage usage(const QString &cacheDir);
     static QFuture<CacheUsage> usageAsync(const QString &cacheDir);
     static qint64 calculateCacheSize(const QString &cacheDir);
 
-    // Smaže obsah cache na pozadí; false = něco smazat nešlo.
+    // Smaže náhledy na pozadí, cizí soubory ve složce nechá; false = něco smazat nešlo.
     static QFuture<bool> clearAsync(const QString &cacheDir);
 
     // Při dosažení limitu (1 GB) smaže nejdéle nepoužité náhledy, dokud cache

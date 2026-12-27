@@ -619,9 +619,10 @@ private slots:
     {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
-        QVERIFY(writeFileOfSize(dir.filePath("t1.png"), 1000));
-        QVERIFY(writeFileOfSize(dir.filePath("t2.png"), 2000));
-        QVERIFY(writeFileOfSize(dir.filePath("t3.png"), 3000));
+        QVERIFY(QDir(dir.path()).mkpath("ab"));
+        QVERIFY(writeFileOfSize(dir.filePath("ab/t1.thumb"), 1000));
+        QVERIFY(writeFileOfSize(dir.filePath("ab/t2.thumb"), 2000));
+        QVERIFY(writeFileOfSize(dir.filePath("ab/t3.thumb"), 3000));
 
         const qint64 size = ThumbnailCacheManager::calculateCacheSize(dir.path());
         QCOMPARE(size, qint64(6000));
