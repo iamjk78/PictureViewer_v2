@@ -102,7 +102,7 @@ void HelpDialog::showAbout(QWidget *parent)
         "<li><b>Přiblížení/oddálení</b> — kolečkem myši (nebo dvěma prsty na trackpadu) u obrázků i PDF</li>"
         "<li><b>Přizpůsobení oknu</b> — nebo zobrazení v originální velikosti (1:1)</li>"
         "<li><b>Zmenšit / zvětšit na okno</b> — dva přepínače vpravo dole ve status baru"
-        " (⬇ a ⬆) určují, jak se obrázek zobrazí při načtení. Zapnuté zmenšení srazí"
+        " (Zmenšit na okno a Zvětšit na okno) určují, jak se obrázek zobrazí při načtení. Zapnuté zmenšení srazí"
         " velké obrázky do okna, zapnuté zvětšení roztáhne malé na velikost okna."
         " Vypnuté obojí zobrazí vše v originální velikosti (1:1). Ruční zoom kolečkem"
         " nebo <kbd>Mezerník</kbd> volbu dočasně přebijí — do načtení dalšího souboru."
