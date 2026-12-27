@@ -211,7 +211,7 @@ void MainWindow::onFolderNavClicked(FolderNavDirection direction)
     }
 
     if (!fresh.available) {
-        m_statusLabel->setText(tr("Tímto směrem už žádná složka není — aktualizuji seznam."));
+        m_statusLabel->setText(tr("Tímto směrem už žádná složka není – aktualizuji seznam."));
         m_subfolderNamesFolder.clear();   // výpis ze skenu je zjevně zastaralý
         refreshFolderNavData();
         return;

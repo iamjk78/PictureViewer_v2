@@ -395,7 +395,7 @@ private slots:
         QCOMPARE(shownSize(window), QSize(40, 80));
         QCOMPARE(panel->currentRow(), 0);
         QVERIFY(statusMentions(window, QStringLiteral(
-            "Přesunut do Delete 1 soubor, 1 se nepodařilo (b.png).")));
+            "Přesunut do Delete 1 soubor, 1 se nepodařil (b.png).")));
         Answers closing({{kYes}});
         window.close();
         VERIFY_ANSWERS(closing);
@@ -425,7 +425,7 @@ private slots:
         MainWindow window;
         QVERIFY(openAndWait(window, at("a.png"), 4));
         QTest::keyClick(&window, Qt::Key_D);
-        QVERIFY(statusMentions(window, QStringLiteral("Nastavení → „Odstranění obrázku“")));
+        QVERIFY(statusMentions(window, QStringLiteral("Nastavení → „Mazání souborů do koše“")));
         QCOMPARE(files().size(), 4);
 
         showCapture(window);
@@ -531,7 +531,7 @@ private slots:
         Answers answers({{QStringLiteral("Stejné umístění jako originál")}});
         actionByToolTip(window, QStringLiteral("Uložit jako nový soubor"))->trigger();
         VERIFY_ANSWERS(answers);
-        const QStringList saved = files().filter(QStringLiteral("Screenshot"));
+        const QStringList saved = files().filter(QStringLiteral("Snímek"));
         QCOMPARE(saved.size(), 1);
         QVERIFY(saved.first().endsWith(QLatin1String(".png")));
         window.close();
@@ -660,8 +660,8 @@ private slots:
         Answers none;
         QTimer::singleShot(20, &window, [&] {
             for (const char *name : {"přepsat originál", "Uložit jako nový soubor",
-                                     "Změnit velikost a formát", "Přejmenovat obrázek",
-                                     "Vrátit poslední soubor", "Smazat obrázek"}) {
+                                     "Změnit velikost a formát", "Přejmenovat soubor",
+                                     "Vrátit poslední soubor", "Smazat soubor"}) {
                 QAction *action = actionByToolTip(window, QString::fromUtf8(name));
                 triggered += action && action->isEnabled() ? 1 : 0;
                 action->trigger();
@@ -744,7 +744,7 @@ private slots:
         window.findChild<ThumbnailPanel *>()->selectAll();
         QTest::keyClick(&window, Qt::Key_D);
         QVERIFY(statusMentions(window, QStringLiteral(
-            "Přesunut do Delete 1 soubor, 4 se nepodařilo (a.png, b.png, c.png, …).")));
+            "Přesunut do Delete 1 soubor, 4 se nepodařily (a.png, b.png, c.png, …).")));
         window.close();
 #endif
     }

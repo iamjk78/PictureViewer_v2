@@ -84,13 +84,13 @@ void MainWindow::setupToolbar()
     // ⟲ ⟳ žádnou emoji variantu nemají — ty se řeší zvlášť větším písmem níže.
     m_previousImageAction->setShortcut(QKeySequence(Qt::ShiftModifier | Qt::Key_Left));
     m_previousImageAction->setIcon(QIcon(QStringLiteral(":/icons/icon_previous.png")));
-    m_previousImageAction->setText(tr("Předchozí obrázek"));
-    m_previousImageAction->setToolTip(tr("Předchozí obrázek (Shift+←)"));
+    m_previousImageAction->setText(tr("Předchozí soubor"));
+    m_previousImageAction->setToolTip(tr("Předchozí soubor (Shift+←)"));
 
     m_nextImageAction->setShortcut(QKeySequence(Qt::ShiftModifier | Qt::Key_Right));
     m_nextImageAction->setIcon(QIcon(QStringLiteral(":/icons/icon_next.png")));
-    m_nextImageAction->setText(tr("Další obrázek"));
-    m_nextImageAction->setToolTip(tr("Další obrázek (Shift+→)"));
+    m_nextImageAction->setText(tr("Další soubor"));
+    m_nextImageAction->setToolTip(tr("Další soubor (Shift+→)"));
 
     m_toggleSlideshowAction->setShortcut(QKeySequence("S"));
     m_toggleSlideshowAction->setIcon(QIcon(QStringLiteral(":/icons/icon_play_slideshow.png")));
@@ -236,8 +236,8 @@ void MainWindow::setupToolbar()
                 m_rotateLeftAction, m_rotateRightAction});
 
     m_renameImageAction->setIcon(QIcon(QStringLiteral(":/icons/icon_rename.png")));
-    m_renameImageAction->setText(tr("Přejmenovat obrázek"));
-    m_renameImageAction->setToolTip(tr("Přejmenovat obrázek (R)"));
+    m_renameImageAction->setText(tr("Přejmenovat soubor"));
+    m_renameImageAction->setToolTip(tr("Přejmenovat soubor (R)"));
     toolbar->addAction(m_renameImageAction);
     toolbar->addSeparator();
 
@@ -247,7 +247,7 @@ void MainWindow::setupToolbar()
 
     m_cropAction = new QAction(QIcon(QStringLiteral(":/icons/icon_crop.png")), QString(), this);
     m_cropAction->setText(tr("Ořez obrázku"));
-    m_cropAction->setToolTip(tr("Ořez obrázku — označte oblast myší"));
+    m_cropAction->setToolTip(tr("Ořez obrázku – označte oblast myší"));
     m_cropAction->setCheckable(true);
     connect(m_cropAction, &QAction::toggled, this, [this](bool checked) {
         m_imageView->setCropMode(checked);
@@ -259,8 +259,8 @@ void MainWindow::setupToolbar()
     toolbar->addSeparator();
 
     m_saveAction = new QAction(QIcon(QStringLiteral(":/icons/icon_save_overwrite.png")), QString(), this);
-    m_saveAction->setText(tr("Uložit (přepsat originál)"));
-    m_saveAction->setToolTip(tr("Uložit upravenou kopii (přepsat originál)"));
+    m_saveAction->setText(tr("Uložit…"));
+    m_saveAction->setToolTip(tr("Uložit upravený obrázek (jako nový soubor, nebo přepsat originál)"));
     m_saveAction->setEnabled(false);
     connect(m_saveAction, &QAction::triggered, this, &MainWindow::onSaveImage);
 
@@ -292,17 +292,17 @@ void MainWindow::setupToolbar()
     connect(m_imageView, &ImageView::detachedFromSourceFile, this, [this]() {
         setContentKind(contentstate::ContentKind::Capture);
         m_statusLabel->setText(
-            tr("Výřez stránky PDF — použijte Uložit jako pro trvalé uložení."));
+            tr("Výřez stránky PDF – použijte Uložit jako pro trvalé uložení."));
     });
 
     m_deletePictureAction->setIcon(QIcon(QStringLiteral(":/icons/icon_delete_current.png")));
-    m_deletePictureAction->setText(tr("Smazat obrázek"));
-    m_deletePictureAction->setToolTip(tr("Smazat obrázek (D)"));
+    m_deletePictureAction->setText(tr("Smazat soubor"));
+    m_deletePictureAction->setToolTip(tr("Smazat soubor (D)"));
     toolbar->addAction(m_deletePictureAction);
 
     m_deleteFolderAction->setIcon(QIcon(QStringLiteral(":/icons/icon_move_to_trash.png")));
     m_deleteFolderAction->setText(tr("Smazat složku Delete"));
-    m_deleteFolderAction->setToolTip(tr("Smazání složky Delete"));
+    m_deleteFolderAction->setToolTip(tr("Smazat složku Delete"));
     toolbar->addAction(m_deleteFolderAction);
 
     m_deleteCurrentFolderAction->setText(tr("Smazat aktuální složku"));
@@ -347,7 +347,7 @@ void MainWindow::setupStatusBar()
     statusBar()->addWidget(m_statusLabel);
     // V úzkém okně se ořízne text stavu, ne ovládací prvky vpravo.
     m_statusLabel->setMinimumWidth(1);
-    m_statusLabel->setText(tr("Vyber složku s obrázky."));
+    m_statusLabel->setText(tr("Vyberte složku se soubory."));
 
     const QString shrinkTooltip = tr(
         "Zmenšit na okno\n"
@@ -383,12 +383,12 @@ void MainWindow::setupStatusBar()
     m_warmupBar = new QProgressBar(m_warmupWidget);
     m_warmupBar->setRange(0, 1000);
     m_warmupBar->setTextVisible(false);
-    m_warmupBar->setAccessibleName(tr("Průběh ukládání miniatur"));
+    m_warmupBar->setAccessibleName(tr("Průběh ukládání náhledů"));
     m_warmupBar->setFixedSize(80, 8);
     warmupLayout->addWidget(m_warmupBar);
     m_warmupWidget->setToolTip(tr(
-        "Miniatury se na pozadí ukládají do cache, aby se příště zobrazily hned.\n"
-        "Pozastaveno = zahřívání čeká, až nebudeš nic načítat ani procházet."));
+        "Náhledy se na pozadí ukládají do cache, aby se příště zobrazily hned.\n"
+        "Pozastaveno = zahřívání čeká, až nebudete nic načítat ani procházet."));
     m_warmupWidget->hide();
     statusBar()->addPermanentWidget(m_warmupWidget);
     connect(m_thumbnailPanel, &ThumbnailPanel::warmupProgressChanged,
@@ -627,7 +627,7 @@ void MainWindow::onAddCurrentFolderToFavorites()
 
     QString color = pickRandomUnusedFavoriteColor();
     if (!m_settingsManager->addFavoriteFolder(m_currentFolder, color)) {
-        m_statusLabel->setText(tr("Složka nepřidána — oblíbených může být maximálně 10."));
+        m_statusLabel->setText(tr("Složka nepřidána – oblíbených může být maximálně 10."));
         QMessageBox::warning(this, tr("Limit oblíbených"),
             tr("Byl dosažen maximální počet oblíbených složek (10).\n"
                "Před přidáním nové složky odeberte některou stávající\n"
@@ -765,12 +765,12 @@ void MainWindow::setupPdfToolbar()
     m_pdfPageLabel->setAlignment(Qt::AlignCenter);
     m_pdfPageLabel->setMinimumWidth(70);
 
-    auto *gotoAction = new QAction(tr("Přejít na stranu"), m_pdfToolbar);
+    auto *gotoAction = new QAction(tr("Přejít na stránku"), m_pdfToolbar);
     gotoAction->setToolTip(tr("Zadat číslo stránky a přejít na ni"));
     connect(gotoAction, &QAction::triggered, this, &MainWindow::onPdfGoToPage);
 
-    auto *screenshotAction = new QAction(tr("Screenshot"), m_pdfToolbar);
-    screenshotAction->setToolTip(tr("Převést aktuální stránku na snímek (dokument se uvolní) — uložit ho lze přes Uložit jako"));
+    auto *screenshotAction = new QAction(tr("Snímek stránky"), m_pdfToolbar);
+    screenshotAction->setToolTip(tr("Převést aktuální stránku na snímek (dokument se uvolní) – uložit ho lze přes Uložit jako"));
     connect(screenshotAction, &QAction::triggered, this, &MainWindow::onPdfScreenshot);
 
     m_pdfToolbar->addAction(prevAction);
@@ -817,8 +817,8 @@ void MainWindow::onPdfGoToPage()
     bool ok = false;
     const int page = QInputDialog::getInt(
         this,
-        tr("Přejít na stranu"),
-        tr("Číslo strany (1 – %1):").arg(total),
+        tr("Přejít na stránku"),
+        tr("Číslo stránky (1 – %1):").arg(total),
         m_imageView->currentPdfPage() + 1,
         1, total, 1, &ok
     );
@@ -839,7 +839,7 @@ void MainWindow::onPdfScreenshot()
     m_imageView->setImage(img);
     m_imageModified = true;
     setContentKind(contentstate::ContentKind::Capture);
-    m_statusLabel->setText(tr("Stránka PDF zachycena jako obrázek — použijte Uložit jako pro uložení."));
+    m_statusLabel->setText(tr("Stránka PDF zachycena jako obrázek – použijte Uložit jako pro uložení."));
 }
 
 void MainWindow::onScreenshotCapture()
@@ -878,7 +878,7 @@ void MainWindow::onScreenshotCapture()
     m_imageModified = true;
     setContentKind(contentstate::ContentKind::Capture);
     m_statusLabel->setText(
-        tr("Výřez obrazovky zachycen (%1×%2) — použijte Uložit jako pro trvalé uložení.")
+        tr("Výřez obrazovky zachycen (%1×%2) – použijte Uložit jako pro trvalé uložení.")
             .arg(result.image.width())
             .arg(result.image.height()));
 }
@@ -903,7 +903,7 @@ void MainWindow::onPlayVideo()
     }
 
     if (isCloudOnly(videoPath)) {
-        m_statusLabel->setText(tr("Video je jen v cloudu — nejdřív ho stáhněte."));
+        m_statusLabel->setText(tr("Video je jen v cloudu – nejdřív ho stáhněte."));
         return;
     }
 

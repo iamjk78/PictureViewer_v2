@@ -301,7 +301,7 @@ void MainWindow::onWarmupProgress(const ThumbnailPanel::WarmupProgress &progress
         done += progress.videosDone;
         total += progress.videosTotal;
     }
-    QString text = tr("Cache miniatur: %1").arg(parts.join(QStringLiteral(" · ")));
+    QString text = tr("Cache náhledů: %1").arg(parts.join(QStringLiteral(" · ")));
     if (progress.paused) {
         text += tr(" (pozastaveno)");
     }
@@ -422,7 +422,7 @@ void MainWindow::cancelScan()
     } else {
         m_requestedFile.clear();
         m_statusLabel->setText(
-            tr("Načítání zrušeno — v seznamu je %1 (není úplný ani seřazený, F5 načte složku znovu).")
+            tr("Načítání zrušeno – seznam obsahuje %1 (není úplný ani seřazený, F5 načte složku znovu).")
                 .arg(fileCountText(m_scanStreamedCount)));
     }
     m_scanStreamed = false;
@@ -495,7 +495,7 @@ void MainWindow::onScanComplete(int generation, const QStringList &scannedPaths)
         if (m_videoThumbnailWorker) {
             m_videoThumbnailWorker->cancel();
         }
-        showEmptyContent(tr("Ve složce nebyly nalezeny žádné obrázky."));
+        showEmptyContent(tr("Ve složce nebyly nalezeny žádné podporované soubory."));
         return;
     }
 
@@ -824,8 +824,8 @@ void MainWindow::onRestoreTimeout()
 
     m_restoreScanGeneration = -1;
     m_statusLabel->setText(
-        tr("Otevření poslední složky trvalo déle než %1 s (pomalé úložiště) — "
-           "aplikace se spustila bez složky. Otevři ji ručně.")
+        tr("Otevření poslední složky trvalo déle než %1 s (pomalé úložiště) – "
+           "aplikace se spustila bez složky. Otevřete ji ručně.")
             .arg((g_restoreTimeoutOverrideMs > 0 ? g_restoreTimeoutOverrideMs
                                                   : kRestoreLastFolderTimeoutMs) / 1000));
 }
@@ -1360,11 +1360,11 @@ QStringList MainWindow::cachedThumbnails(const QString &path) const
 bool MainWindow::refuseWithoutFile()
 {
     if (m_browsingLocked) {
-        m_statusLabel->setText(tr("Při přehrávání videa k obrázku to nejde — nejdřív video zastavte (Esc)."));
+        m_statusLabel->setText(tr("Při přehrávání videa k obrázku to nejde – nejdřív video zastavte (Esc)."));
         return true;
     }
     if (isCapture()) {
-        m_statusLabel->setText(tr("Zobrazený snímek ještě není soubor — nejdřív ho uložte přes Uložit jako."));
+        m_statusLabel->setText(tr("Zobrazený snímek ještě není soubor – nejdřív ho uložte přes Uložit jako."));
         return true;
     }
     if (m_currentIndex < 0 || m_currentIndex >= m_imagePaths.size()) {
@@ -1388,7 +1388,7 @@ void MainWindow::updateStatus(const QString &path)
             catNames.append(cats[i].name);
         }
         if (cats.size() > 3) {
-            catNames.append("...");
+            catNames.append("…");
         }
         if (!catNames.isEmpty()) {
             categoryStr = tr("   |   Štítky: ") + catNames.join(", ");
@@ -1544,8 +1544,9 @@ QString MainWindow::batchResultText(const QString &done, const QStringList &fail
         if (failed.size() > kNamedFiles) {
             names.append(QStringLiteral("…"));
         }
-        text += tr(", %1 se nepodařilo (%2)").arg(QString::number(failed.size()),
-                                                   names.join(QStringLiteral(", ")));
+        const QString count = czechPlural(failed.size(), tr(", %1 se nepodařil (%2)"),
+                                          tr(", %1 se nepodařily (%2)"), tr(", %1 se nepodařilo (%2)"));
+        text += count.arg(QString::number(failed.size()), names.join(QStringLiteral(", ")));
     }
     text += QLatin1Char('.');
     if (canceled) {
@@ -1742,7 +1743,7 @@ void MainWindow::moveImageToDeleteFolder(const QStringList &activeFiles)
         } else if (!QFileInfo(folderPath).isWritable()) {
             reason = tr("složka nemá práva pro zápis");
         } else {
-            reason = tr("soubor je stále zamčený — zkuste zavřít video a zkusit znovu");
+            reason = tr("soubor je stále zamčený – zavřete video a zkuste to znovu");
         }
         m_statusLabel->setText(tr("Nepodařilo se přesunout soubor do Delete: %1").arg(reason));
         return false;
@@ -1802,7 +1803,7 @@ void MainWindow::renameCurrentImage()
     bool ok = false;
     const QString newBaseName = QInputDialog::getText(
         this,
-        tr("Přejmenování obrázku"),
+        tr("Přejmenování souboru"),
         tr("Nový název:"),
         QLineEdit::Normal,
         baseName,
@@ -1846,8 +1847,8 @@ void MainWindow::renameCurrentImage()
             targetPaths.indexOf(collision) == filesToRename.indexOf(currentPath);
         QMessageBox::warning(this, tr("Chyba"),
             isActiveFile
-                ? tr("Soubor '%1' již existuje.").arg(shownName(collisionName))
-                : tr("Nelze přejmenovat: párový soubor '%1' už existuje.").arg(shownName(collisionName)));
+                ? tr("Soubor „%1“ již existuje.").arg(shownName(collisionName))
+                : tr("Nelze přejmenovat: párový soubor „%1“ už existuje.").arg(shownName(collisionName)));
         return;
     }
 
@@ -1923,7 +1924,7 @@ void MainWindow::renameCurrentImage()
 
     if (failed.isEmpty()) {
         m_statusLabel->setText(
-            tr("Přejmenováno na '%1'.").arg(shownName(QFileInfo(targetPaths.first()).fileName())));
+            tr("Přejmenováno na „%1“.").arg(shownName(QFileInfo(targetPaths.first()).fileName())));
     } else {
         m_statusLabel->setText(
             tr("Nepodařilo se přejmenovat: %1").arg(failed.join(QStringLiteral(", "))));
@@ -2005,7 +2006,7 @@ void MainWindow::onDeleteFolder()
         QString(),
         tr("Složka Delete obsahuje %1 a %2. Přesunout ji do koše?")
             .arg(fileCountText(fileCount),
-                 czechPlural(dirCount, tr("%1 adresář"), tr("%1 adresáře"), tr("%1 adresářů"))
+                 czechPlural(dirCount, tr("%1 složku"), tr("%1 složky"), tr("%1 složek"))
                      .arg(dirCount)),
         QMessageBox::Yes | QMessageBox::No,
         QMessageBox::No
@@ -2044,7 +2045,7 @@ void MainWindow::onDeleteCurrentFolder()
     const QString folderToDelete = m_currentFolder;
     QDir dir(folderToDelete);
     if (!dir.exists()) {
-        m_statusLabel->setText(tr("Složka '%1' už neexistuje nebo není dostupná.").arg(shownName(folderToDelete)));
+        m_statusLabel->setText(tr("Složka „%1“ už neexistuje nebo není dostupná.").arg(shownName(folderToDelete)));
         return;
     }
 
@@ -2139,9 +2140,9 @@ void MainWindow::onDeleteCurrentFolder()
             QMessageBox::No);
         if (result != QMessageBox::Yes || !QDir(folderToDelete).removeRecursively()) {
             m_statusLabel->setText(result == QMessageBox::Yes
-                ? tr("Složku '%1' se nepodařilo smazat celou — část obsahu už může být pryč.")
+                ? tr("Složku „%1“ se nepodařilo smazat celou – část obsahu už může být pryč.")
                       .arg(shownName(folderToDelete))
-                : tr("Složka '%1' zůstala.").arg(shownName(folderToDelete)));
+                : tr("Složka „%1“ zůstala.").arg(shownName(folderToDelete)));
 #ifdef Q_OS_WIN
             // Obnovit zastavené načítání (a po částečném smazání i výpis).
             const QString status = m_statusLabel->text();
@@ -2169,7 +2170,7 @@ void MainWindow::onDeleteCurrentFolder()
             m_cachedParentSubfolderNames.removeAll(deletedName);
         }
         loadFolder(next.path);
-        m_statusLabel->setText(tr("Složka '%1' byla smazána.").arg(shownName(deletedName)));
+        m_statusLabel->setText(tr("Složka „%1“ byla smazána.").arg(shownName(deletedName)));
         return;
     }
 
@@ -2184,7 +2185,7 @@ void MainWindow::onDeleteCurrentFolder()
     m_thumbnailPanel->loadImages({});
     updateCategoryFilterButtons();
     refreshFolderNavData();
-    m_statusLabel->setText(tr("Složka '%1' byla smazána. Žádná další složka k zobrazení.").arg(shownName(deletedName)));
+    m_statusLabel->setText(tr("Složka „%1“ byla smazána. Žádná další složka k zobrazení.").arg(shownName(deletedName)));
 }
 
 bool MainWindow::releaseDisplayedDocument()
@@ -2237,7 +2238,7 @@ void MainWindow::removeImageFromList(int index, bool showNext)
 
     if (m_imagePaths.isEmpty()) {
         m_currentIndex = -1;
-        showEmptyContent(tr("Ve složce nebyly nalezeny žádné obrázky."));
+        showEmptyContent(tr("Ve složce nebyly nalezeny žádné podporované soubory."));
         return;
     }
 
@@ -2304,7 +2305,7 @@ void MainWindow::onUndoDelete()
         return;   // probíhá hromadná operace (na macOS jde menu i přes dialog průběhu)
     }
     undoLastGroup(m_deleteHistory,
-                  tr("Soubory v Delete složce nenalezeny, byly zřejmě odstraněny externě."));
+                  tr("Soubory ve složce Delete nenalezeny, byly zřejmě odstraněny externě."));
 }
 
 void MainWindow::updateRecycleButtonState()
@@ -2479,7 +2480,7 @@ void MainWindow::onSaveImage()
     // Během dialogu běží smyčka událostí — mohlo se zobrazit něco jiného.
     if (!m_imageModified || !m_pendingDisplayPath.isEmpty() || m_currentIndex < 0
         || m_currentIndex >= m_imagePaths.size() || m_imagePaths.at(m_currentIndex) != currentPath) {
-        m_statusLabel->setText(tr("Obrázek se mezitím změnil — neuloženo."));
+        m_statusLabel->setText(tr("Obrázek se mezitím změnil – neuloženo."));
         return;
     }
 
@@ -2557,7 +2558,7 @@ void MainWindow::onSaveAsImage()
     const QString outputSuffix = isCapture() ? QStringLiteral("png")
                                              : proposedSaveSuffix(currentPath, image);
     const QString defaultBaseName = isCapture()
-        ? tr("Screenshot %1").arg(
+        ? tr("Snímek %1").arg(
               QDateTime::currentDateTime().toString(QStringLiteral("HH-mm dd.MM.yyyy")))
         : proposedSaveBaseName(currentPath, outputSuffix);
 
@@ -2618,7 +2619,7 @@ void MainWindow::onResizeImage()
         targetPath = currentPath;
     } else {
         const QString baseName = capture
-            ? tr("Screenshot %1").arg(
+            ? tr("Snímek %1").arg(
                   QDateTime::currentDateTime().toString(QStringLiteral("HH-mm dd.MM.yyyy")))
             : QStringLiteral("%1_%2x%3").arg(QFileInfo(currentPath).completeBaseName())
                   .arg(size.width()).arg(size.height());

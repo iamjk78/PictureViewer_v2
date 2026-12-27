@@ -348,7 +348,7 @@ private slots:
             DialogScript dialogs({{QStringLiteral("OK"), {}}});
             undo->trigger();
             VERIFY_DIALOGS(dialogs);
-            QVERIFY2(dialogs.seen().value(0).contains(QStringLiteral("soubor 'a.jpg' existuje")),
+            QVERIFY2(dialogs.seen().value(0).contains(QStringLiteral("soubor „a.jpg“ existuje")),
                      qPrintable(dialogs.seen().value(0)));
         }
         QCOMPARE(contents(src("a.jpg")), occupant);
@@ -393,7 +393,7 @@ private slots:
         QCOMPARE(filesIn(m_dst), (QStringList{"a.jpg", "c.jpg"}));
         QCOMPARE(contents(src("b.jpg")), locked);
         QTRY_VERIFY(statusMentions(window, QStringLiteral(
-            "Přesunuty 2 soubory do 'Cíl', 1 se nepodařilo (b.jpg).")));
+            "Přesunuty 2 soubory do „Cíl“, 1 se nepodařil (b.jpg).")));
         QCOMPARE(window.findChild<ThumbnailPanel *>()->count(), 1);
         VERIFY_DIALOGS(dialogs);
         window.close();
@@ -458,7 +458,7 @@ private slots:
 
         MainWindow window;
         QVERIFY(openAndWait(window, src("a.jpg"), 2));
-        QAction *rename = actionByToolTip(window, QStringLiteral("Přejmenovat obrázek"));
+        QAction *rename = actionByToolTip(window, QStringLiteral("Přejmenovat soubor"));
         QVERIFY(rename);
         QTRY_VERIFY(rename->isEnabled());
         {
@@ -494,7 +494,7 @@ private slots:
         MainWindow window;
         QVERIFY(openAndWait(window, src("a.png"), 1));
         QAction *rotate = actionByToolTip(window, QStringLiteral("Otočit doprava"));
-        QAction *save = actionByToolTip(window, QStringLiteral("Uložit upravenou kopii"));
+        QAction *save = actionByToolTip(window, QStringLiteral("Uložit upravený obrázek"));
         QTRY_VERIFY(rotate->isEnabled());
         rotate->trigger();
         QTRY_VERIFY(save->isEnabled());
@@ -530,7 +530,7 @@ private slots:
         auto *panel = window.findChild<ThumbnailPanel *>();
         QTRY_VERIFY(!panel->iconAt(0).isNull());
         QAction *rotate = actionByToolTip(window, QStringLiteral("Otočit doprava"));
-        QAction *save = actionByToolTip(window, QStringLiteral("Uložit upravenou kopii"));
+        QAction *save = actionByToolTip(window, QStringLiteral("Uložit upravený obrázek"));
         QTRY_VERIFY(rotate->isEnabled());
         rotate->trigger();
         QTRY_VERIFY(save->isEnabled());

@@ -1857,7 +1857,7 @@ private slots:
         for (int i = 0; i < 3; ++i) {
             panel->item(i)->setSelected(true);
         }
-        clickDialogButtonSoon(QStringLiteral("Storno"), 300);
+        clickDialogButtonSoon(QStringLiteral("Zrušit"), 300);
         QTest::keyClick(panel, Qt::Key_D);
         QTest::qWait(200);
         QCOMPARE(QDir(dir.path()).entryList(QDir::Files).size(), 4);

@@ -141,7 +141,7 @@ void MainWindow::refreshMoveButtons()
             menu.addAction(tr("Změnit barvu"), this, [this, id] { onMoveButtonChangeColor(id); });
             menu.addAction(tr("Změnit cílovou složku"), this, [this, id] { onMoveButtonChangeFolder(id); });
             menu.addSeparator();
-            menu.addAction(tr("Odstranit"), this, [this, id] { onMoveButtonDelete(id); });
+            menu.addAction(tr("Smazat"), this, [this, id] { onMoveButtonDelete(id); });
             menu.exec(QCursor::pos());
         });
 
@@ -239,8 +239,8 @@ void MainWindow::onMoveButtonDelete(int moveButtonId)
         }
     }
 
-    const int result = QMessageBox::question(this, tr("Odstranit tlačítko"),
-        tr("Opravdu chcete odstranit tlačítko přesunu '%1'?\n"
+    const int result = QMessageBox::question(this, tr("Smazat tlačítko"),
+        tr("Opravdu chcete smazat tlačítko přesunu „%1“?\n"
            "Cílová složka ani přesunuté soubory nebudou dotčeny.").arg(shownName(name)),
         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (result != QMessageBox::Yes) {
@@ -332,7 +332,7 @@ bool MainWindow::performSingleMove(const QString &filePath, const QString &targe
     } else {
         reason = tr("soubor je zamčený, nebo v cíli není místo či oprávnění");
     }
-    m_statusLabel->setText(tr("Nepodařilo se přesunout '%1': %2").arg(shownName(fileInfo.fileName()), reason));
+    m_statusLabel->setText(tr("Nepodařilo se přesunout „%1“: %2").arg(shownName(fileInfo.fileName()), reason));
     return false;
 }
 
@@ -437,7 +437,7 @@ void MainWindow::onMoveButtonClicked(int moveButtonId)
     const QString targetFolder = QFileInfo(button.folder).canonicalFilePath();
     if (!filesToMove.isEmpty() && !targetFolder.isEmpty()
         && targetFolder == QFileInfo(QFileInfo(filesToMove.first()).absolutePath()).canonicalFilePath()) {
-        m_statusLabel->setText(tr("Soubory už ve složce '%1' jsou.").arg(button.name));
+        m_statusLabel->setText(tr("Soubory už ve složce „%1“ jsou.").arg(button.name));
         return;
     }
     if (filesToMove.size() > 1 && !confirmBatchWhileLoading(tr("přesunout"), static_cast<int>(filesToMove.size()))) {
@@ -475,9 +475,9 @@ void MainWindow::onMoveButtonClicked(int moveButtonId)
     // Neúspěch jediného souboru už i s důvodem ohlásil performSingleMove().
     if (result.done > 1 || result.canceled
         || (!result.failed.isEmpty() && result.done + result.failed.size() > 1)) {
-        const QString message = czechPlural(result.done, tr("Přesunut %1 soubor do '%2'"),
-                                            tr("Přesunuty %1 soubory do '%2'"),
-                                            tr("Přesunuto %1 souborů do '%2'"))
+        const QString message = czechPlural(result.done, tr("Přesunut %1 soubor do „%2“"),
+                                            tr("Přesunuty %1 soubory do „%2“"),
+                                            tr("Přesunuto %1 souborů do „%2“"))
                                     .arg(QString::number(result.done), button.name);
         showResultStatus(batchResultText(message, result.failed, result.canceled));
     }
@@ -510,7 +510,7 @@ void MainWindow::undoLastGroup(QList<MoveGroup> &history, const QString &notFoun
         const QString &originalPath = pair.second;
         if (QFile::exists(movedPath) && QFile::exists(originalPath)) {
             QMessageBox::warning(this, tr("Nelze vrátit"),
-                tr("V původním umístění již soubor '%1' existuje.")
+                tr("V původním umístění již soubor „%1“ existuje.")
                     .arg(shownName(QFileInfo(originalPath).fileName())));
             return;
         }

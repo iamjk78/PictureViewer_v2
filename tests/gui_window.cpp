@@ -256,7 +256,7 @@ private slots:
         setProfileValue("Výchozí", "FileHandling/enable_delete_image", false);
         setProfileValue("Výchozí", "FileHandling/ask_confirmation_delete", false);
         MainWindow window;
-        QAction *enable = actionByText(window, "Odstranění obrázku");
+        QAction *enable = actionByText(window, "Mazání souborů do koše");
         QAction *ask = actionByText(window, "Ptát se na potvrzení");
         QVERIFY(enable && ask);
         QVERIFY(!ask->isChecked());
@@ -333,8 +333,8 @@ private slots:
         MainWindow window;
         const QHash<QString, QStringList> expected = {
             {"&Soubor", {"Otevřít složku…", "Otevřít soubor…", "Znovu načíst složku",
-                         "Uložit (přepsat originál)", "Uložit jako…", "Přejmenovat obrázek",
-                         "Změnit velikost a formát…", "Smazat obrázek", "Vrátit poslední soubor",
+                         "Uložit…", "Uložit jako…", "Přejmenovat soubor",
+                         "Změnit velikost a formát…", "Smazat soubor", "Vrátit poslední soubor",
                          "&Konec"}},
             {"Ú&pravy", {"Vrátit poslední přesun (i do Delete)", "Otočit doleva", "Otočit doprava",
                          "Ořez obrázku", "Kopírovat obrázek", "Vybrat všechny náhledy"}},
@@ -510,7 +510,7 @@ private slots:
         auto *view = window.findChild<ImageView *>();
         QTRY_VERIFY(!view->displayedImage().isNull());
         view->rotateRight();
-        QVERIFY(actionByText(window, "Uložit (přepsat originál)")->isEnabled());
+        QVERIFY(actionByText(window, "Uložit…")->isEnabled());
         if (layout == "gallery") {
             QTest::keyClick(&window, Qt::Key_Escape);   // do mřížky
             QVERIFY(window.isVisible());

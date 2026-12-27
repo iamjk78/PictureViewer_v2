@@ -224,7 +224,7 @@ void ResizeDialog::refreshSizeInfo(bool syncSlider)
         text += tr("<br><span style=\"color:#c0392b\">Příliš velký obrázek (nejvýše %1 Mpx).</span>")
                     .arg(kMaxResizePixels / 1'000'000);
     } else if (size.width() > m_original.width() || size.height() > m_original.height()) {
-        text += tr("<br>Zvětšení kvalitu nezlepší — obrázek bude jen rozmazanější.");
+        text += tr("<br>Zvětšení kvalitu nezlepší – obrázek bude jen rozmazanější.");
     }
     m_infoLabel->setText(text);
     m_overwriteButton->setEnabled(allowed);

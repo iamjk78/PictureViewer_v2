@@ -329,7 +329,7 @@ void UpdateChecker::drainInstallerReply(QNetworkReply *reply)
         m_downloadAborted = true;
         reply->abort();
         abortInstallerDownload(
-            tr("Stahovaný soubor překročil povolenou velikost — instalace zrušena."));
+            tr("Stahovaný soubor překročil povolenou velikost – instalace zrušena."));
         return;
     }
 
@@ -382,7 +382,7 @@ void UpdateChecker::onInstallerFinished(QNetworkReply *reply)
         m_installerFile->remove();
         m_installerFile.reset();
         emit installFailed(
-            tr("Ověření integrity staženého souboru selhalo — instalace zrušena."));
+            tr("Ověření integrity staženého souboru selhalo – instalace zrušena."));
         return;
     }
 
@@ -407,7 +407,7 @@ void UpdateChecker::launchInstaller()
         onDisk.close();
         QFile::remove(exePath);
         emit installFailed(
-            tr("Ověření integrity staženého souboru selhalo — instalace zrušena."));
+            tr("Ověření integrity staženého souboru selhalo – instalace zrušena."));
         return;
     }
     onDisk.close();

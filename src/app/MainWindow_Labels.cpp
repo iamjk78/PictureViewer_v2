@@ -88,7 +88,7 @@ void MainWindow::setupCategoriesToolbar()
     m_categoriesToolbar->addSeparator();
 
     QAction *removeAllAction = m_categoriesToolbar->addAction(QStringLiteral("❌"));
-    removeAllAction->setToolTip(tr("Odebrat všechny štítky z obrázku"));
+    removeAllAction->setToolTip(tr("Odebrat všechny štítky ze souboru"));
     connect(removeAllAction, &QAction::triggered, this, &MainWindow::onCategoryRemoveAll);
     if (auto *btn = qobject_cast<QToolButton *>(m_categoriesToolbar->widgetForAction(removeAllAction))) {
         btn->setStyleSheet(iconButtonStyle);
@@ -167,7 +167,7 @@ void MainWindow::refreshCategoryButtons()
             menu.addAction(tr("Přejmenovat"), this, [this, cat] { onCategoryRename(cat.id); });
             menu.addAction(tr("Změnit barvu"), this, [this, cat] { onCategoryChangeColor(cat.id); });
             menu.addSeparator();
-            menu.addAction(tr("Odstranit"), this, [this, cat] { onCategoryDelete(cat.id); });
+            menu.addAction(tr("Smazat"), this, [this, cat] { onCategoryDelete(cat.id); });
             menu.exec(QCursor::pos());
         });
 
@@ -215,7 +215,7 @@ void MainWindow::onCategoryButtonToggled(int categoryId)
     } else {
         if (currentCategories.size() >= 5) {
             QMessageBox::warning(this, tr("Upozornění"),
-                tr("Nelze přiřadit více než 5 štítků jednomu obrázku."));
+                tr("Nelze přiřadit více než 5 štítků jednomu souboru."));
             btn->setChecked(false);
             return;
         }
@@ -286,7 +286,7 @@ void MainWindow::updateCategoryFilterButtons()
             menu.addAction(tr("Přejmenovat"), this, [this, cat] { onCategoryRename(cat.id); });
             menu.addAction(tr("Změnit barvu"), this, [this, cat] { onCategoryChangeColor(cat.id); });
             menu.addSeparator();
-            menu.addAction(tr("Odstranit"), this, [this, cat] { onCategoryDelete(cat.id); });
+            menu.addAction(tr("Smazat"), this, [this, cat] { onCategoryDelete(cat.id); });
             menu.exec(QCursor::pos());
         });
 
@@ -369,7 +369,7 @@ void MainWindow::onCategoryRename(int categoryId)
     bool ok;
     QString newName = QInputDialog::getText(this,
         tr("Přejmenovat štítek"),
-        tr("Nové jméno:"),
+        tr("Nový název:"),
         QLineEdit::Normal,
         currentCategory.name,
         &ok);
@@ -380,7 +380,7 @@ void MainWindow::onCategoryRename(int categoryId)
 
     if (!m_categoryManager->updateCategory(categoryId, newName.trimmed(), QColor())) {
         QMessageBox::warning(this, tr("Chyba"),
-            tr("Nelze přejmenovat štítek. Možná štítek s tímto jménem již existuje."));
+            tr("Nelze přejmenovat štítek. Možná štítek s tímto názvem již existuje."));
         return;
     }
 
@@ -447,8 +447,8 @@ void MainWindow::onCategoryDelete(int categoryId)
 
     int result = QMessageBox::warning(this,
         tr("Potvrzení smazání"),
-        tr("Opravdu chcete smazat štítek '%1'?\n"
-           "Tím se odebere ze všech obrázků, které ho mají přiřazený.").arg(categoryToDelete.name),
+        tr("Opravdu chcete smazat štítek „%1“?\n"
+           "Tím se odebere ze všech souborů, které ho mají přiřazený.").arg(categoryToDelete.name),
         QMessageBox::Yes | QMessageBox::No,
         QMessageBox::No);
 
