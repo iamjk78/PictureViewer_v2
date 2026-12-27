@@ -219,9 +219,10 @@ private slots:
         prepare(dir.path(), 1, 1, 1);
         MainWindow window;
         for (const QAbstractButton *candidate : chromeButtons(window)) {
-            // Šipky navigace složek dostanou název v MainWindow_FolderNav.cpp.
+            // Šipky navigace složek mění text za běhu: pevný název by zastaral.
             if (candidate->parentWidget()->objectName() == QLatin1String("folderNavToolbar")
                 && qobject_cast<const QPushButton *>(candidate)) {
+                QVERIFY(candidate->accessibleName().isEmpty());
                 continue;
             }
             const QString name = candidate->accessibleName().isEmpty() ? candidate->text()

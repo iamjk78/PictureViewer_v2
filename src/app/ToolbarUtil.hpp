@@ -4,6 +4,7 @@
 #include <QAction>
 #include <QLayout>
 #include <QToolBar>
+#include <QToolButton>
 #include <QWidget>
 
 #include <algorithm>
@@ -38,9 +39,10 @@ inline void dropClickFocus(QWidget *root)
 }
 
 // Tlačítka s glyfem místo textu (➕ ❌ ◀ …) čtečka obrazovky pojmenuje podle tooltipu.
+// Jen QToolButton: tlačítkům navigace složek se text i tooltip mění za běhu.
 inline void nameGlyphButtons(QWidget *root)
 {
-    for (QAbstractButton *button : root->findChildren<QAbstractButton *>()) {
+    for (QToolButton *button : root->findChildren<QToolButton *>()) {
         const QString text = button->text();
         if (button->accessibleName().isEmpty()
             && std::none_of(text.begin(), text.end(), [](QChar c) { return c.isLetter(); })) {
