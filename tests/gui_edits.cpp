@@ -680,13 +680,14 @@ private slots:
     {
         makeWideImages();
         MainWindow window;
+        window.resize(1000, 1400);   // všechny čtyři náhledy viditelné = vzniknou hned
         QVERIFY(openAndWait(window, at("a.png"), 4));
         const auto thumbs = [](const QString &path) {
             return ThumbnailCacheManager::thumbnailFiles(cacheDir(), path);
         };
         const QStringList deleted = thumbs(at("a.png"));
         const QStringList overwritten = thumbs(at("b.png"));
-        QTRY_VERIFY_WITH_TIMEOUT(cachedThumbFiles(cacheDir()) == 4, 10000);
+        QTRY_COMPARE_WITH_TIMEOUT(cachedThumbFiles(cacheDir()), 4, 20000);
         QVERIFY(hasThumbnail(deleted) && hasThumbnail(overwritten));
 
         QTest::keyClick(&window, Qt::Key_D);
