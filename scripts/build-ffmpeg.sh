@@ -85,11 +85,10 @@ EOF
             --enable-cross-compile --arch="$arch" --cc="clang -arch $arch"
         lib="$PWD/installed$prefix/lib/libavcodec.63.dylib"
         install_name_tool -id @rpath/libavcodec.63.dylib "$lib"
-        otool -L "$lib" | awk -v p="$prefix/lib/" 'index($1, p) == 1 { print $1 }' | sort -u |
-            while IFS= read -r dep; do
-                [ "${dep##*/}" = libavcodec.63.dylib ] \
-                    || install_name_tool -change "$dep" "@loader_path/${dep##*/}" "$lib"
-            done
+        # Ostatní knihovny FFmpeg leží vedle, stejně jako v Qt.
+        for dep in $(otool -L "$lib" | awk '/^\t\/.*\/lib(avutil|swresample)\./ { print $1 }'); do
+            install_name_tool -change "$dep" "@loader_path/${dep##*/}" "$lib"
+        done
         slices+=("$lib")
     done
     lipo -create "${slices[@]}" -output "$out/libavcodec.63.dylib"

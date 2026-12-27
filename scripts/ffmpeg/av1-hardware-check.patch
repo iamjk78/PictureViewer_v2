@@ -27,7 +27,7 @@ decode AV1 would never reach libdav1d and the picture would stay black.
  #include "libavutil/hdr_dynamic_metadata.h"
  #include "libavutil/film_grain_params.h"
  #include "libavutil/mastering_display_metadata.h"
-@@ -849,12 +859,80 @@
+@@ -849,12 +859,77 @@
      AV1_OBU_TILE_GROUP,
  };
  
@@ -63,7 +63,7 @@ decode AV1 would never reach libdav1d and the picture would stay black.
 +
 +/* This decoder cannot decode in software. Refuse to open when the given device
 + * has no AV1 decoder, so that the caller can fall back to libdav1d instead of
-+ * failing on every frame. */
++ * failing on every frame. Device types without a check are refused as well. */
 +static int hw_device_supports_av1(AVCodecContext *avctx)
 +{
 +    AVHWDeviceContext *device;
@@ -71,9 +71,6 @@ decode AV1 would never reach libdav1d and the picture would stay black.
 +    if (!avctx->hw_device_ctx)
 +        return 1;
 +    device = (AVHWDeviceContext *)avctx->hw_device_ctx->data;
-+    if (device->type != AV_HWDEVICE_TYPE_VIDEOTOOLBOX &&
-+        device->type != AV_HWDEVICE_TYPE_D3D11VA)
-+        return 1;
 +
 +    if (avctx->pix_fmt != AV_PIX_FMT_NONE    &&
 +        avctx->pix_fmt != AV_PIX_FMT_YUV420P &&
