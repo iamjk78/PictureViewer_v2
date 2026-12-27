@@ -18,6 +18,7 @@ env:
   AQT_SOURCE: 'git+https://github.com/miurahr/aqtinstall.git@4c759852b1108cc801d8e24979136b895b5155d4'
 
 jobs:
+  # macOS se v CI záměrně nesestavuje — vývoj a testy na něm probíhají lokálně.
   build-and-test:
     name: Build & test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -25,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest]
 
     steps:
       - name: Checkout
@@ -53,7 +54,7 @@ jobs:
       # ctest na Windows výstup Qt testů nezachytí — při selhání je spustit
       # napřímo a vypsat jen to, co selhalo.
       - name: Show failing tests
-        if: failure() && runner.os == 'Windows'
+        if: failure()
         shell: pwsh
         run: |
           $env:QT_QPA_PLATFORM = "offscreen"
