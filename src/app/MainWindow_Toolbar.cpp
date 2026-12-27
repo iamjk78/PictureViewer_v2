@@ -46,6 +46,17 @@
 
 namespace pictureviewer {
 
+namespace {
+
+// Název složky; kořen disku žádný nemá, tak celá cesta.
+QString folderDisplayName(const QString &path)
+{
+    const QString name = QDir(path).dirName();
+    return name.isEmpty() ? path : name;
+}
+
+} // namespace
+
 void MainWindow::setupToolbar()
 {
     auto *toolbar = addToolBar(tr("Navigace"));
@@ -73,12 +84,12 @@ void MainWindow::setupToolbar()
     // ⟲ ⟳ žádnou emoji variantu nemají — ty se řeší zvlášť větším písmem níže.
     m_previousImageAction->setShortcut(QKeySequence(Qt::ShiftModifier | Qt::Key_Left));
     m_previousImageAction->setIcon(QIcon(QStringLiteral(":/icons/icon_previous.png")));
-    m_previousImageAction->setText(QString());
+    m_previousImageAction->setText(tr("Předchozí obrázek"));
     m_previousImageAction->setToolTip(tr("Předchozí obrázek (Shift+←)"));
 
     m_nextImageAction->setShortcut(QKeySequence(Qt::ShiftModifier | Qt::Key_Right));
     m_nextImageAction->setIcon(QIcon(QStringLiteral(":/icons/icon_next.png")));
-    m_nextImageAction->setText(QString());
+    m_nextImageAction->setText(tr("Další obrázek"));
     m_nextImageAction->setToolTip(tr("Další obrázek (Shift+→)"));
 
     m_toggleSlideshowAction->setShortcut(QKeySequence("S"));
@@ -115,11 +126,11 @@ void MainWindow::setupToolbar()
     connect(m_toggleSlideshowAction, &QAction::triggered, this, &MainWindow::toggleSlideshow);
 
     m_openFolderAction->setIcon(QIcon(QStringLiteral(":/icons/icon_open_folder.png")));
-    m_openFolderAction->setText(QString());
     m_openFolderAction->setToolTip(tr("Otevřít složku (Ctrl+Shift+O)"));
     toolbar->addAction(m_openFolderAction);
 
     m_reloadFolderAction = new QAction(QIcon(QStringLiteral(":/icons/icon_reload.png")), QString(), this);
+    m_reloadFolderAction->setText(tr("Znovu načíst složku"));
     m_reloadFolderAction->setToolTip(tr("Znovu načíst složku (F5)"));
     m_reloadFolderAction->setShortcut(QKeySequence(Qt::Key_F5));
     m_reloadFolderAction->setEnabled(false);
@@ -127,6 +138,7 @@ void MainWindow::setupToolbar()
     toolbar->addAction(m_reloadFolderAction);
 
     m_screenshotAction = new QAction(QIcon(QStringLiteral(":/icons/icon_screenshot.png")), QString(), this);
+    m_screenshotAction->setText(tr("Snímek obrazovky"));
     m_screenshotAction->setToolTip(tr("Snímek výřezu obrazovky (i mimo aplikaci)"));
     connect(m_screenshotAction, &QAction::triggered, this, &MainWindow::onScreenshotCapture);
     toolbar->addAction(m_screenshotAction);
@@ -144,6 +156,7 @@ void MainWindow::setupToolbar()
     m_sortButton->setPopupMode(QToolButton::InstantPopup);
     m_sortButton->setIcon(QIcon(QStringLiteral(":/icons/icon_sort.png")));
     m_sortButton->setToolTip(tr("Řazení souborů"));
+    m_sortButton->setAccessibleName(tr("Řazení souborů"));
     m_sortButton->setStyleSheet(iconButtonStyle);
 
     auto *sortMenu = new QMenu(m_sortButton);
@@ -207,11 +220,13 @@ void MainWindow::setupToolbar()
     toolbar->addSeparator();
 
     m_rotateLeftAction = new QAction(QIcon(QStringLiteral(":/icons/icon_rotate_left.png")), QString(), this);
+    m_rotateLeftAction->setText(tr("Otočit doleva"));
     m_rotateLeftAction->setToolTip(tr("Otočit doleva ([ nebo L)"));
     m_rotateLeftAction->setShortcuts({QKeySequence(Qt::Key_BracketLeft), QKeySequence(Qt::Key_L)});
     connect(m_rotateLeftAction, &QAction::triggered, this, &MainWindow::onRotateLeft);
 
     m_rotateRightAction = new QAction(QIcon(QStringLiteral(":/icons/icon_rotate_right.png")), QString(), this);
+    m_rotateRightAction->setText(tr("Otočit doprava"));
     m_rotateRightAction->setToolTip(tr("Otočit doprava (])"));
     m_rotateRightAction->setShortcut(QKeySequence(Qt::Key_BracketRight));
     connect(m_rotateRightAction, &QAction::triggered, this, &MainWindow::onRotateRight);
@@ -221,6 +236,7 @@ void MainWindow::setupToolbar()
                 m_rotateLeftAction, m_rotateRightAction});
 
     m_renameImageAction->setIcon(QIcon(QStringLiteral(":/icons/icon_rename.png")));
+    m_renameImageAction->setText(tr("Přejmenovat obrázek"));
     m_renameImageAction->setToolTip(tr("Přejmenovat obrázek (R)"));
     toolbar->addAction(m_renameImageAction);
     toolbar->addSeparator();
@@ -230,6 +246,7 @@ void MainWindow::setupToolbar()
     toolbar->addSeparator();
 
     m_cropAction = new QAction(QIcon(QStringLiteral(":/icons/icon_crop.png")), QString(), this);
+    m_cropAction->setText(tr("Ořez obrázku"));
     m_cropAction->setToolTip(tr("Ořez obrázku — označte oblast myší"));
     m_cropAction->setCheckable(true);
     connect(m_cropAction, &QAction::toggled, this, [this](bool checked) {
@@ -242,11 +259,13 @@ void MainWindow::setupToolbar()
     toolbar->addSeparator();
 
     m_saveAction = new QAction(QIcon(QStringLiteral(":/icons/icon_save_overwrite.png")), QString(), this);
+    m_saveAction->setText(tr("Uložit (přepsat originál)"));
     m_saveAction->setToolTip(tr("Uložit upravenou kopii (přepsat originál)"));
     m_saveAction->setEnabled(false);
     connect(m_saveAction, &QAction::triggered, this, &MainWindow::onSaveImage);
 
     m_saveAsAction = new QAction(QIcon(QStringLiteral(":/icons/icon_save_as.png")), QString(), this);
+    m_saveAsAction->setText(tr("Uložit jako…"));
     m_saveAsAction->setToolTip(tr("Uložit jako nový soubor (obrázek jako JPEG, video jako kopie pod novým názvem)"));
     m_saveAsAction->setEnabled(false);
     connect(m_saveAsAction, &QAction::triggered, this, &MainWindow::onSaveAsImage);
@@ -255,6 +274,7 @@ void MainWindow::setupToolbar()
     toolbar->addAction(m_saveAsAction);
 
     m_resizeAction = new QAction(QIcon(QStringLiteral(":/icons/icon_resize.png")), QString(), this);
+    m_resizeAction->setText(tr("Změnit velikost a formát…"));
     m_resizeAction->setToolTip(tr("Změnit velikost a formát obrázku"));
     m_resizeAction->setEnabled(false);
     connect(m_resizeAction, &QAction::triggered, this, &MainWindow::onResizeImage);
@@ -276,18 +296,20 @@ void MainWindow::setupToolbar()
     });
 
     m_deletePictureAction->setIcon(QIcon(QStringLiteral(":/icons/icon_delete_current.png")));
-    m_deletePictureAction->setText(QString());
+    m_deletePictureAction->setText(tr("Smazat obrázek"));
     m_deletePictureAction->setToolTip(tr("Smazat obrázek (D)"));
     toolbar->addAction(m_deletePictureAction);
 
     m_deleteFolderAction->setIcon(QIcon(QStringLiteral(":/icons/icon_move_to_trash.png")));
-    m_deleteFolderAction->setText(QString());
+    m_deleteFolderAction->setText(tr("Smazat složku Delete"));
     m_deleteFolderAction->setToolTip(tr("Smazání složky Delete"));
     toolbar->addAction(m_deleteFolderAction);
 
+    m_deleteCurrentFolderAction->setText(tr("Smazat aktuální složku"));
     toolbar->addAction(m_deleteCurrentFolderAction);
 
     m_recycleAction = new QAction(QIcon(QStringLiteral(":/icons/icon_remove_from_trash.png")), QString(), this);
+    m_recycleAction->setText(tr("Vrátit poslední soubor"));
     m_recycleAction->setToolTip(tr("Vrátit poslední soubor"));
     m_recycleAction->setEnabled(false);
     connect(m_recycleAction, &QAction::triggered, this, &MainWindow::onUndoDelete);
@@ -301,6 +323,7 @@ void MainWindow::setupToolbar()
         "  padding: 0px; min-width: %1px; width: %1px; min-height: %2px; height: %2px; "
         "  background: transparent; font-size: 26px; } "
         "QToolButton:hover { background-color: rgba(0, 0, 0, 0.05); } "
+        "QToolButton:checked { background-color: rgba(128, 128, 128, 0.4); } "
         "QToolBar::separator { background: transparent; width: 0px; }")
         .arg(kMainToolbarButtonWidth).arg(ICON_SIZE);
     toolbar->setStyleSheet(toolButtonStyle);
@@ -322,6 +345,8 @@ void MainWindow::setupToolbar()
 void MainWindow::setupStatusBar()
 {
     statusBar()->addWidget(m_statusLabel);
+    // V úzkém okně se ořízne text stavu, ne ovládací prvky vpravo.
+    m_statusLabel->setMinimumWidth(1);
     m_statusLabel->setText(tr("Vyber složku s obrázky."));
 
     const QString shrinkTooltip = tr(
@@ -358,6 +383,7 @@ void MainWindow::setupStatusBar()
     m_warmupBar = new QProgressBar(m_warmupWidget);
     m_warmupBar->setRange(0, 1000);
     m_warmupBar->setTextVisible(false);
+    m_warmupBar->setAccessibleName(tr("Průběh ukládání miniatur"));
     m_warmupBar->setFixedSize(80, 8);
     warmupLayout->addWidget(m_warmupBar);
     m_warmupWidget->setToolTip(tr(
@@ -373,32 +399,24 @@ void MainWindow::setupStatusBar()
     fitLayout->setContentsMargins(0, 0, 8, 0);
     fitLayout->setSpacing(3);
 
-    auto *shrinkIcon = new QLabel(QStringLiteral("⬇"), m_fitControlsWidget);
-    shrinkIcon->setStyleSheet(QStringLiteral("font-size: 14px; font-weight: bold;"));
-    shrinkIcon->setToolTip(shrinkTooltip);
-    m_shrinkToFitCheckBox = new QCheckBox(m_fitControlsWidget);
+    m_shrinkToFitCheckBox = new QCheckBox(tr("Zmenšit na okno"), m_fitControlsWidget);
     m_shrinkToFitCheckBox->setToolTip(shrinkTooltip);
     m_shrinkToFitCheckBox->setChecked(m_settingsManager->shrinkToFitEnabled());
     connect(m_shrinkToFitCheckBox, &QCheckBox::toggled, this, [this](bool checked) {
         m_settingsManager->setShrinkToFitEnabled(checked);
         m_imageView->setShrinkToFitEnabled(checked);
     });
-    fitLayout->addWidget(shrinkIcon);
     fitLayout->addWidget(m_shrinkToFitCheckBox);
 
     fitLayout->addSpacing(10);
 
-    auto *zoomIcon = new QLabel(QStringLiteral("⬆"), m_fitControlsWidget);
-    zoomIcon->setStyleSheet(QStringLiteral("font-size: 14px; font-weight: bold;"));
-    zoomIcon->setToolTip(zoomTooltip);
-    m_zoomToFitCheckBox = new QCheckBox(m_fitControlsWidget);
+    m_zoomToFitCheckBox = new QCheckBox(tr("Zvětšit na okno"), m_fitControlsWidget);
     m_zoomToFitCheckBox->setToolTip(zoomTooltip);
     m_zoomToFitCheckBox->setChecked(m_settingsManager->zoomToFitEnabled());
     connect(m_zoomToFitCheckBox, &QCheckBox::toggled, this, [this](bool checked) {
         m_settingsManager->setZoomToFitEnabled(checked);
         m_imageView->setZoomToFitEnabled(checked);
     });
-    fitLayout->addWidget(zoomIcon);
     fitLayout->addWidget(m_zoomToFitCheckBox);
 
     statusBar()->addPermanentWidget(m_fitControlsWidget);
@@ -420,6 +438,19 @@ void MainWindow::setupStatusBar()
         }
     });
     m_fitControlsWidget->hide();
+
+    // Všechny toolbary už existují (volá se po setup*Toolbar()).
+    for (QToolBar *bar : findChildren<QToolBar *>()) {
+        // Přepínače panelů mají jen ikonu; bez textu by v nabídce » byly prázdné.
+        for (QAction *action : bar->actions()) {
+            if (!action->isSeparator() && action->text().isEmpty()) {
+                action->setText(action->toolTip());
+            }
+        }
+        dropClickFocus(bar);
+        nameGlyphButtons(bar);
+    }
+    dropClickFocus(statusBar());
 }
 
 QString MainWindow::pickRandomUnusedFavoriteColor() const
@@ -493,6 +524,7 @@ void MainWindow::addFullscreenPinAction(QToolBar *toolbar, const QString &toolba
     QAction *pinAction = new QAction(this);
     pinAction->setObjectName(QStringLiteral("pin:") + toolbarId);
     pinAction->setCheckable(true);
+    pinAction->setText(tr("Ponechat i na celé obrazovce"));
     pinAction->setToolTip(tr("Ponechat viditelné i v režimu celé obrazovky"));
     const bool pinned = m_settingsManager->toolbarPinnedFullscreen(toolbarId);
     pinAction->setChecked(pinned);
@@ -531,29 +563,7 @@ QAction *MainWindow::addToolbarContent(QToolBar *toolbar, QWidget *widget)
 
 void MainWindow::refreshFavoriteButtons()
 {
-    QAction *oldContainerAction = nullptr;
-    for (QAction *action : m_favoritesToolbar->actions()) {
-        QWidget *widget = m_favoritesToolbar->widgetForAction(action);
-        if (widget && widget->objectName() == "favoriteButtonsContainer") {
-            oldContainerAction = action;
-            break;
-        }
-    }
-
-    for (QPushButton *btn : m_favoriteButtons) {
-        btn->deleteLater();
-    }
     m_favoriteButtons.clear();
-
-    if (oldContainerAction) {
-        removeToolbarContainer(m_favoritesToolbar, oldContainerAction);
-    }
-
-    QWidget *newContainer = new QWidget(this);
-    newContainer->setObjectName("favoriteButtonsContainer");
-    QHBoxLayout *containerLayout = new QHBoxLayout(newContainer);
-    containerLayout->setContentsMargins(0, 0, 0, 0);
-    containerLayout->setSpacing(4);
 
     const QStringList folders = m_settingsManager->favoriteFolders();
     const QStringList colors  = m_settingsManager->favoriteFolderColors();
@@ -564,14 +574,12 @@ void MainWindow::refreshFavoriteButtons()
                            ? colors.at(i)
                            : defaultItemColor();
 
-        QString displayName = QDir(path).dirName();
-        if (displayName.isEmpty()) {
-            displayName = path;
-        }
+        const QString displayName = folderDisplayName(path);
 
         QPushButton *btn = new QPushButton(displayName);
         btn->setFlat(false);
         btn->setToolTip(shownName(path));
+        btn->setAccessibleName(tr("Oblíbená složka %1").arg(displayName));
 
         QColor color(colorHex);
         QString textColor = color.lightness() > 128 ? "#000000" : "#FFFFFF";
@@ -585,6 +593,9 @@ void MainWindow::refreshFavoriteButtons()
             "  font-weight: bold;"
             "  font-size: 14px;"
             "  min-height: 30px;"
+            "}"
+            "QPushButton:focus {"
+            "  border-color: palette(highlight);"
             "}"
             "QPushButton:pressed {"
             "  border: 3px solid #333;"
@@ -605,30 +616,29 @@ void MainWindow::refreshFavoriteButtons()
             menu.exec(QCursor::pos());
         });
 
-        containerLayout->addWidget(btn);
         m_favoriteButtons.append(btn);
     }
 
-    QList<QAction*> actions = m_favoritesToolbar->actions();
-    if (actions.size() >= 2) {
-        m_favoritesToolbar->insertWidget(actions.at(1), newContainer);
-    } else {
-        addToolbarContent(m_favoritesToolbar, newContainer);
-    }
+    replaceToolbarButtons(m_favoritesToolbar, QStringLiteral("favorites"), m_favoriteButtons,
+                          firstSeparator(m_favoritesToolbar));
 }
 
 void MainWindow::onAddCurrentFolderToFavorites()
 {
     if (m_currentFolder.isEmpty()) {
+        m_statusLabel->setText(tr("Nejdřív otevřete složku, kterou chcete přidat do oblíbených."));
         return;
     }
 
+    const QString name = folderDisplayName(m_currentFolder);
     if (m_settingsManager->isFavoriteFolder(m_currentFolder)) {
+        m_statusLabel->setText(tr("Složka „%1“ už v oblíbených je.").arg(name));
         return;
     }
 
     QString color = pickRandomUnusedFavoriteColor();
     if (!m_settingsManager->addFavoriteFolder(m_currentFolder, color)) {
+        m_statusLabel->setText(tr("Složka nepřidána — oblíbených může být maximálně 10."));
         QMessageBox::warning(this, tr("Limit oblíbených"),
             tr("Byl dosažen maximální počet oblíbených složek (10).\n"
                "Před přidáním nové složky odeberte některou stávající\n"
@@ -638,6 +648,8 @@ void MainWindow::onAddCurrentFolderToFavorites()
 
     refreshFavoriteButtons();
     updateFavoritesMenu();
+    m_statusLabel->setText(tr("Složka „%1“ přidána do oblíbených (%2 z 10).")
+                               .arg(name).arg(m_settingsManager->favoriteFolders().size()));
 }
 
 void MainWindow::onFavoriteRemove(const QString &folderPath)
@@ -645,6 +657,8 @@ void MainWindow::onFavoriteRemove(const QString &folderPath)
     m_settingsManager->removeFavoriteFolder(folderPath);
     refreshFavoriteButtons();
     updateFavoritesMenu();
+    m_statusLabel->setText(
+        tr("Složka „%1“ odebrána z oblíbených.").arg(folderDisplayName(folderPath)));
 }
 
 void MainWindow::updateFavoritesMenu()
@@ -699,12 +713,7 @@ void MainWindow::updateFavoritesMenu()
     }
 
     for (const QString &path : favorites) {
-        QString displayName = QDir(path).dirName();
-        if (displayName.isEmpty()) {
-            displayName = path;
-        }
-
-        QAction *folderAction = favMenu->addAction(displayName);
+        QAction *folderAction = favMenu->addAction(folderDisplayName(path));
         folderAction->setToolTip(shownName(path));
 
         connect(folderAction, &QAction::triggered, this, [this, path] {
@@ -744,6 +753,7 @@ void MainWindow::updateSlideshowIntervalButtonText()
     }
     const int seconds = m_slideshowController->intervalMs() / 1000;
     m_slideshowIntervalButton->setToolTip(tr("Interval slideshow: %1 s").arg(seconds));
+    m_slideshowIntervalButton->setAccessibleName(m_slideshowIntervalButton->toolTip());
 }
 
 void MainWindow::setupPdfToolbar()

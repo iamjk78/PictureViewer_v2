@@ -12,7 +12,6 @@
 
 #include <QColorDialog>
 #include <QCursor>
-#include <QHBoxLayout>
 #include <QIcon>
 #include <QInputDialog>
 #include <QLabel>
@@ -24,6 +23,33 @@
 #include <QToolButton>
 
 namespace pictureviewer {
+
+namespace {
+
+// Zapnutý štítek: rámeček v barvě textu okna (kontrastní ve světlém i tmavém
+// motivu) a podtržený název, aby stav nestál jen na barvě.
+QString categoryButtonStyle(const QColor &color)
+{
+    return QStringLiteral(
+        "QPushButton {"
+        "  background-color: %1;"
+        "  color: %2;"
+        "  border: 3px solid rgba(128, 128, 128, 0.35);"
+        "  border-radius: 4px;"
+        "  padding: 2px 6px;"
+        "  font-weight: bold;"
+        "  font-size: 14px;"
+        "  min-height: 30px;"
+        "}"
+        "QPushButton:focus { border-color: palette(highlight); }"
+        "QPushButton:checked, QPushButton:pressed {"
+        "  border-color: palette(window-text);"
+        "  text-decoration: underline;"
+        "}")
+        .arg(color.name(), color.lightness() > 128 ? "#000000" : "#FFFFFF");
+}
+
+} // namespace
 
 void MainWindow::setupCategoriesToolbar()
 {
@@ -52,6 +78,9 @@ void MainWindow::setupCategoriesToolbar()
         btn->setStyleSheet(iconButtonStyle);
     }
 
+    auto *assignCaption = new QLabel(tr("Štítek:"));
+    assignCaption->setContentsMargins(4, 0, 4, 0);
+    m_categoriesToolbar->addWidget(assignCaption);
     m_categoriesToolbar->addSeparator();
 
     refreshCategoryButtons();
@@ -67,7 +96,9 @@ void MainWindow::setupCategoriesToolbar()
 
     m_categoriesToolbar->addSeparator();
 
-    m_categoriesToolbar->addWidget(new QLabel(tr("Filtr:")));
+    auto *filterCaption = new QLabel(tr("Filtr:"));
+    filterCaption->setContentsMargins(12, 0, 4, 0);
+    m_categoriesToolbar->addWidget(filterCaption);
 
     QAction *clearFiltersAction = m_categoriesToolbar->addAction(QStringLiteral("✕"));
     clearFiltersAction->setToolTip(tr("Odebrat všechny štítky z filtru"));
@@ -118,29 +149,7 @@ void MainWindow::onCategoryRemoveAll()
 
 void MainWindow::refreshCategoryButtons()
 {
-    QAction *oldContainerAction = nullptr;
-    for (QAction *action : m_categoriesToolbar->actions()) {
-        QWidget *widget = m_categoriesToolbar->widgetForAction(action);
-        if (widget && widget->objectName() == "categoryButtonsContainer") {
-            oldContainerAction = action;
-            break;
-        }
-    }
-
-    for (QPushButton *btn : m_categoryButtons) {
-        btn->deleteLater();
-    }
     m_categoryButtons.clear();
-
-    if (oldContainerAction) {
-        removeToolbarContainer(m_categoriesToolbar, oldContainerAction);
-    }
-
-    QWidget *newContainer = new QWidget(this);
-    newContainer->setObjectName("categoryButtonsContainer");
-    QHBoxLayout *layout = new QHBoxLayout(newContainer);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(4);
 
     QList<Category> allCategories = m_categoryManager->allCategories();
 
@@ -149,25 +158,8 @@ void MainWindow::refreshCategoryButtons()
         btn->setCheckable(true);
         btn->setFlat(false);
 
-        QString colorStr = cat.color.name();
-        int lightness = cat.color.lightness();
-        QString textColor = lightness > 128 ? "#000000" : "#FFFFFF";
-
-        btn->setStyleSheet(QString(
-            "QPushButton {"
-            "  background-color: %1;"
-            "  color: %2;"
-            "  border: 2px solid #ccc;"
-            "  border-radius: 4px;"
-            "  padding: 2px 6px;"
-            "  font-weight: bold;"
-            "  font-size: 14px;"
-            "  min-height: 30px;"
-            "}"
-            "QPushButton:checked, QPushButton:pressed {"
-            "  border: 3px solid #333;"
-            "}"
-        ).arg(colorStr, textColor));
+        btn->setAccessibleName(tr("Štítek %1").arg(cat.name));
+        btn->setStyleSheet(categoryButtonStyle(cat.color));
 
         btn->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(btn, &QWidget::customContextMenuRequested, this, [this, cat]() {
@@ -183,18 +175,16 @@ void MainWindow::refreshCategoryButtons()
             onCategoryButtonToggled(cat.id);
         });
 
-        layout->addWidget(btn);
         m_categoryButtons[cat.id] = btn;
     }
 
-    layout->addStretch();
-
-    QList<QAction*> actions = m_categoriesToolbar->actions();
-    if (actions.size() >= 2) {
-        m_categoriesToolbar->insertWidget(actions.at(1), newContainer);
-    } else {
-        addToolbarContent(m_categoriesToolbar, newContainer);
+    // Pořadí podle databáze, ne podle id v mapě.
+    QList<QPushButton *> buttons;
+    for (const Category &cat : allCategories) {
+        buttons.append(m_categoryButtons.value(cat.id));
     }
+    replaceToolbarButtons(m_categoriesToolbar, QStringLiteral("assign"), buttons,
+                          firstSeparator(m_categoriesToolbar));
 
     updateCategoryButtonStates();
 }
@@ -277,29 +267,7 @@ void MainWindow::updateCategoryButtonStates()
 
 void MainWindow::updateCategoryFilterButtons()
 {
-    QAction *oldContainerAction = nullptr;
-    for (QAction *action : m_categoriesToolbar->actions()) {
-        QWidget *widget = m_categoriesToolbar->widgetForAction(action);
-        if (widget && widget == m_filterButtonsContainer) {
-            oldContainerAction = action;
-            break;
-        }
-    }
-
-    for (QPushButton *btn : m_categoryFilterButtons) {
-        btn->deleteLater();
-    }
     m_categoryFilterButtons.clear();
-
-    if (oldContainerAction) {
-        removeToolbarContainer(m_categoriesToolbar, oldContainerAction);
-    }
-
-    QWidget *newContainer = new QWidget(this);
-    newContainer->setObjectName("filterButtonsContainer");
-    QHBoxLayout *layout = new QHBoxLayout(newContainer);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(4);
 
     QList<Category> allCategories = m_categoryManager->categoriesUsedInPaths(m_unfilteredImagePaths);
 
@@ -309,25 +277,8 @@ void MainWindow::updateCategoryFilterButtons()
         btn->setFlat(false);
         btn->setToolTip(tr("Filtrovat podle: %1").arg(cat.name));
 
-        QString colorStr = cat.color.name();
-        int lightness = cat.color.lightness();
-        QString textColor = lightness > 128 ? "#000000" : "#FFFFFF";
-
-        btn->setStyleSheet(QString(
-            "QPushButton {"
-            "  background-color: %1;"
-            "  color: %2;"
-            "  border: 2px solid #ccc;"
-            "  border-radius: 4px;"
-            "  padding: 2px 6px;"
-            "  font-weight: bold;"
-            "  font-size: 14px;"
-            "  min-height: 30px;"
-            "}"
-            "QPushButton:checked, QPushButton:pressed {"
-            "  border: 3px solid #333;"
-            "}"
-        ).arg(colorStr, textColor));
+        btn->setAccessibleName(tr("Filtr podle štítku %1").arg(cat.name));
+        btn->setStyleSheet(categoryButtonStyle(cat.color));
 
         btn->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(btn, &QWidget::customContextMenuRequested, this, [this, cat]() {
@@ -347,19 +298,16 @@ void MainWindow::updateCategoryFilterButtons()
             btn->setChecked(true);
         }
 
-        layout->addWidget(btn);
         m_categoryFilterButtons[cat.id] = btn;
     }
 
-    layout->addStretch();
-
-    // Kontejner patří na konec obsahu (za popisek „Filtr:"), ale VŽDY před
-    // špendlík — addToolbarContent() to zajistí. (Dřív se sem hledala kotva
-    // podle textu akce popisku, jenže ten je přidaný jako widget a jeho akce
-    // má prázdný text, takže se nikdy nenašla a kontejner skončil až za
-    // špendlíkem — ten pak vypadal posunutý doprostřed řádku.)
-    m_filterButtonsContainer = newContainer;
-    addToolbarContent(m_categoriesToolbar, newContainer);
+    QList<QPushButton *> buttons;
+    for (const Category &cat : allCategories) {
+        buttons.append(m_categoryFilterButtons.value(cat.id));
+    }
+    // Na konec obsahu (za popisek „Filtr:“), ale před mezeru se špendlíkem.
+    replaceToolbarButtons(m_categoriesToolbar, QStringLiteral("filter"), buttons,
+                          m_pinSpacerActions.value(m_categoriesToolbar));
 }
 
 void MainWindow::onCategoryFilterToggled(int categoryId)
