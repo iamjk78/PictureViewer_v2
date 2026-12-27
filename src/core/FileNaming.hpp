@@ -45,9 +45,22 @@ QString firstExistingTarget(const QStringList &targetPaths, const QStringList &s
 // a "/tmp/x" by použilo absolutní cestu.
 bool isValidBaseName(const QString &name);
 
+enum class RenameResult {
+    Ok,
+    TargetExists,
+    OtherVolume,   // cíl je na jiném svazku — přesunout jde jen kopií
+    Busy,          // soubor někdo drží, po chvíli to může projít
+    Failed,        // zámek, oprávnění, chybějící soubor… čekání nepomůže
+};
+
+// Přesune soubor v rámci svazku. Na rozdíl od QFile::rename nikdy nekopíruje
+// (kopie zamčeného souboru zámek zdědí a v cíli zůstane) a existující cíl
+// nepřepíše, ani když vznikl až po kontrole volajícího.
+RenameResult renameNoReplace(const QString &from, const QString &to);
+
 // Přejmenuje soubor; změna jen velikosti písmen (zdroj a cíl jsou tentýž soubor
 // na souborovém systému bez rozlišení velikosti) projde přes dočasný název,
-// protože QFile::rename by cíl vyhodnotil jako existující.
+// protože jinak by se cíl vyhodnotil jako existující.
 bool renameFile(const QString &from, const QString &to);
 
 } // namespace pictureviewer::filenaming
