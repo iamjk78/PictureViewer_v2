@@ -28,17 +28,26 @@ namespace {
 std::atomic_bool g_bulkDisabled{false};
 
 bool listWithDirIterator(const QString &directory,
-                         const std::function<bool(const ListedFile &)> &onFile)
+                         const std::function<bool(const ListedFile &)> &onFile,
+                         const std::function<void(const QString &)> &onSubfolder)
 {
     const QDir dir(directory);
     if (!dir.exists()) {
         return false;
     }
-    QDirIterator it(dir.absolutePath(), QDir::Files | QDir::NoDotAndDotDot);
+    QDir::Filters filters = QDir::Files | QDir::NoDotAndDotDot;
+    if (onSubfolder) {
+        filters |= QDir::Dirs;
+    }
+    QDirIterator it(dir.absolutePath(), filters);
     while (it.hasNext()) {
         it.next();
         // fileInfo() dělá stat jen tam, kde ho výpis nedodal (Windows ne).
         const QFileInfo info = it.fileInfo();
+        if (onSubfolder && info.isDir()) {
+            onSubfolder(it.fileName());
+            continue;
+        }
         const qint64 mtimeMs = info.lastModified().toMSecsSinceEpoch();
         if (!onFile(ListedFile{it.fileName(), info.size(), info.lastModified().toSecsSinceEpoch(),
                                (mtimeMs % 1000) * 1'000'000})) {
@@ -53,7 +62,8 @@ bool listWithDirIterator(const QString &directory,
 enum class BulkResult { Done, Unsupported, OpenFailed, Error };
 
 BulkResult listWithGetattrlistbulk(const QString &directory,
-                                   const std::function<bool(const ListedFile &)> &onFile)
+                                   const std::function<bool(const ListedFile &)> &onFile,
+                                   const std::function<void(const QString &)> &onSubfolder)
 {
     const QByteArray path = QFile::encodeName(QDir(directory).absolutePath());
     QElapsedTimer timer;
@@ -90,7 +100,6 @@ BulkResult listWithGetattrlistbulk(const QString &directory,
         }
         total += qMax(count, 0);
         if (count < 0) {
-            // Nepodporuje-li to souborový systém a ještě nic nevrátil, zkusí se záloha.
             // Nepodporuje-li to souborový systém a ještě nic nevrátil, zkusí se záloha.
             // Jakákoli jiná chyba (EIO, ETIMEDOUT na SMB, …) i uprostřed výpisu je
             // chyba: částečný seznam se nesmí vydávat za úplný.
@@ -151,17 +160,29 @@ BulkResult listWithGetattrlistbulk(const QString &directory,
 
             entry = next;
             if (name.isEmpty() || name.startsWith(QLatin1Char('.')) || (fileFlags & UF_HIDDEN)) {
-                continue;   // skryté soubory QDir::Files vynechává také
+                continue;   // skryté položky QDir vynechává také
+            }
+            if (objType == VDIR) {
+                if (onSubfolder) {
+                    onSubfolder(name);
+                }
+                continue;
             }
 
             ListedFile file{name, static_cast<qint64>(size), static_cast<qint64>(mtime.tv_sec),
                             static_cast<qint64>(mtime.tv_nsec)};
             if (objType == VLNK) {
-                // Symbolický odkaz: QDir::Files bere odkazy na soubory; údaje
-                // cíle se dohledají zvlášť (vzácné).
+                // Symbolický odkaz: QDir bere odkazy podle cíle; údaje cíle se
+                // dohledají zvlášť (vzácné).
                 struct stat st{};
                 const QByteArray full = path + '/' + QFile::encodeName(name);
-                if (::stat(full.constData(), &st) != 0 || !S_ISREG(st.st_mode)) {
+                if (::stat(full.constData(), &st) != 0) {
+                    continue;
+                }
+                if (onSubfolder && S_ISDIR(st.st_mode)) {
+                    onSubfolder(name);
+                }
+                if (!S_ISREG(st.st_mode)) {
                     continue;
                 }
                 file.size = st.st_size;
@@ -190,11 +211,12 @@ void setBulkListingDisabledForTesting(bool disabled)
 }
 
 bool listFilesBulk(const QString &directory,
-                   const std::function<bool(const ListedFile &)> &onFile)
+                   const std::function<bool(const ListedFile &)> &onFile,
+                   const std::function<void(const QString &)> &onSubfolder)
 {
 #ifdef Q_OS_MACOS
     if (!g_bulkDisabled) {
-        switch (listWithGetattrlistbulk(directory, onFile)) {
+        switch (listWithGetattrlistbulk(directory, onFile, onSubfolder)) {
         case BulkResult::Done:
             return true;
         case BulkResult::OpenFailed:
@@ -205,7 +227,7 @@ bool listFilesBulk(const QString &directory,
         }
     }
 #endif
-    return listWithDirIterator(directory, onFile);
+    return listWithDirIterator(directory, onFile, onSubfolder);
 }
 
 } // namespace pictureviewer
