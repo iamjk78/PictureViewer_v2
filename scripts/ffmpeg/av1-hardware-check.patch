@@ -27,10 +27,11 @@ decode AV1 would never reach libdav1d and the picture would stay black.
  #include "libavutil/hdr_dynamic_metadata.h"
  #include "libavutil/film_grain_params.h"
  #include "libavutil/mastering_display_metadata.h"
-@@ -849,12 +859,77 @@
+@@ -848,6 +858,109 @@
+     AV1_OBU_TEMPORAL_DELIMITER,
      AV1_OBU_TILE_GROUP,
  };
- 
++
 +#if CONFIG_AV1_D3D11VA_HWACCEL
 +DEFINE_GUID(pv_av1_vld_profile0, 0xb8be4ccb, 0xcf53, 0x46ba,
 +            0x8d, 0x59, 0xd6, 0xb8, 0xa6, 0xda, 0x5d, 0x2a);
@@ -41,8 +42,9 @@ decode AV1 would never reach libdav1d and the picture would stay black.
 +    DXGI_FORMAT format = avctx->pix_fmt == AV_PIX_FMT_YUV420P10
 +                             ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12;
 +    D3D11_VIDEO_DECODER_DESC desc = { 0 };
++    D3D11_VIDEO_DECODER_CONFIG config;
++    ID3D11VideoDecoder *decoder = NULL;
 +    BOOL supported = FALSE;
-+    UINT nb_configs = 0;
 +
 +    if (!d3d11->video_device)
 +        return 0;
@@ -52,12 +54,57 @@ decode AV1 would never reach libdav1d and the picture would stay black.
 +        return 0;
 +
 +    desc.Guid         = pv_av1_vld_profile0;
-+    desc.SampleWidth  = avctx->width  > 0 ? avctx->width  : 1920;
-+    desc.SampleHeight = avctx->height > 0 ? avctx->height : 1080;
++    desc.SampleWidth  = avctx->width;
++    desc.SampleHeight = avctx->height;
 +    desc.OutputFormat = format;
-+    return SUCCEEDED(ID3D11VideoDevice_GetVideoDecoderConfigCount(d3d11->video_device,
-+                                                                  &desc, &nb_configs)) &&
-+           nb_configs > 0;
++    if (FAILED(ID3D11VideoDevice_GetVideoDecoderConfig(d3d11->video_device, &desc, 0, &config)) ||
++        FAILED(ID3D11VideoDevice_CreateVideoDecoder(d3d11->video_device, &desc, &config, &decoder)))
++        return 0;
++    ID3D11VideoDecoder_Release(decoder);
++    return 1;
++}
++#endif
++
++#if CONFIG_AV1_VIDEOTOOLBOX_HWACCEL
++/* VTIsHardwareDecodeSupported() is not enough: virtual machines report support
++ * that they do not have. Creating a session is the only reliable check. */
++static int videotoolbox_supports_av1(AVCodecContext *avctx)
++{
++    CFMutableDictionaryRef spec, atoms;
++    CFDataRef av1c;
++    CMFormatDescriptionRef format = NULL;
++    VTDecompressionSessionRef session = NULL;
++    OSStatus status;
++
++    if (!VTIsHardwareDecodeSupported(MKBETAG('a','v','0','1')))
++        return 0;
++    if (avctx->extradata_size < 4 || avctx->extradata[0] != 0x81)
++        return 0;
++
++    spec  = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
++                                      &kCFTypeDictionaryValueCallBacks);
++    atoms = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
++                                      &kCFTypeDictionaryValueCallBacks);
++    av1c  = CFDataCreate(NULL, avctx->extradata, avctx->extradata_size);
++    CFDictionarySetValue(atoms, CFSTR("av1C"), av1c);
++    CFDictionarySetValue(spec, kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms, atoms);
++    CFDictionarySetValue(spec, kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder,
++                         kCFBooleanTrue);
++
++    status = CMVideoFormatDescriptionCreate(NULL, MKBETAG('a','v','0','1'),
++                                            avctx->width, avctx->height, spec, &format);
++    if (!status)
++        status = VTDecompressionSessionCreate(NULL, format, spec, NULL, NULL, &session);
++    if (session) {
++        VTDecompressionSessionInvalidate(session);
++        CFRelease(session);
++    }
++    if (format)
++        CFRelease(format);
++    CFRelease(av1c);
++    CFRelease(atoms);
++    CFRelease(spec);
++    return !status;
 +}
 +#endif
 +
@@ -76,13 +123,10 @@ decode AV1 would never reach libdav1d and the picture would stay black.
 +        avctx->pix_fmt != AV_PIX_FMT_YUV420P &&
 +        avctx->pix_fmt != AV_PIX_FMT_YUV420P10)
 +        return 0;
-+    /* VideoToolbox on Apple M4 rejects anything smaller. */
-+    if ((avctx->width > 0 && avctx->width < 64) || (avctx->height > 0 && avctx->height < 64))
-+        return 0;
 +
 +#if CONFIG_AV1_VIDEOTOOLBOX_HWACCEL
 +    if (device->type == AV_HWDEVICE_TYPE_VIDEOTOOLBOX)
-+        return VTIsHardwareDecodeSupported(MKBETAG('a','v','0','1'));
++        return videotoolbox_supports_av1(avctx);
 +#endif
 +#if CONFIG_AV1_D3D11VA_HWACCEL
 +    if (device->type == AV_HWDEVICE_TYPE_D3D11VA)
@@ -90,10 +134,10 @@ decode AV1 would never reach libdav1d and the picture would stay black.
 +#endif
 +    return 0;
 +}
-+
+ 
  static av_cold int av1_decode_init(AVCodecContext *avctx)
  {
-     AV1DecContext *s = avctx->priv_data;
+@@ -855,6 +968,11 @@
      AV1RawSequenceHeader *seq;
      const AVPacketSideData *sd;
      int ret;

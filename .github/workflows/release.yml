@@ -358,6 +358,7 @@ jobs:
           kill "$pid"
 
       - name: TMP benchmark
+        if: always()
         continue-on-error: true
         run: bash tmp-bench/run.sh
 
