@@ -227,6 +227,20 @@ private:
     void showCurrentAfterRemoval(int anchorIndex, const QString &editedPath);
     // Zobrazený soubor, pokud má neuložené úpravy a je mezi files.
     QString editedFileIn(const QStringList &files) const;
+    struct BatchResult {
+        int done = 0;
+        QStringList failed;   // jména souborů
+        bool canceled = false;
+    };
+    // Provede operaci s jedním souborem sady a zapíše výsledek (odebrání ze seznamu, počty).
+    using ApplyToFile = std::function<void(const QString &path, const std::function<bool()> &operation)>;
+    // Zpracuje sadu (soubor a jeho páry); false = ukončit celou dávku.
+    using ProcessFileSet = std::function<bool(const QStringList &set, const ApplyToFile &apply)>;
+    // Společná kostra hromadného mazání a přesunu: průběh se zrušením, páry,
+    // odebírání ze seznamu a zobrazení dalšího souboru.
+    // skipSetOfMissingFile: chybí-li na disku vybraný soubor, nechat být i jeho páry.
+    BatchResult runFileBatch(const QStringList &files, const QString &title, const QString &verb,
+                             bool skipSetOfMissingFile, const ProcessFileSet &processSet);
     // done bez tečky; doplní nepovedené soubory (jménem jen první) a přerušení.
     static QString batchResultText(const QString &done, const QStringList &failed, bool canceled);
     void updateConfirmationActionState();

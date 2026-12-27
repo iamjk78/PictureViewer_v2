@@ -9,7 +9,6 @@
 #include <QPushButton>
 #include "app/MainWindow.hpp"
 
-#include "app/BatchProgress.hpp"
 #include "app/CategoryManager.hpp"
 #include "app/FileRetry.hpp"
 #include "app/MoveDialogs.hpp"
@@ -34,8 +33,6 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QSet>
-
-#include <optional>
 #include <QToolBar>
 #include <QToolButton>
 
@@ -450,115 +447,39 @@ void MainWindow::onMoveButtonClicked(int moveButtonId)
         return;
     }
 
-    int movedCount = 0;
-    QStringList failed;
-    const int anchorIndex = qBound(0, targetIndex(), static_cast<int>(m_imagePaths.size()));   // sken pod dialogem mohl index zneplatnit
-    // Soubory před aktuálním, které se přesunou, posouvají index aktuálního —
-    // stejně jako u mazání (viz deleteImageToTrash) se musí odečíst, jinak se
-    // po hromadném přesunu zobrazí posunutý soubor.
-    const QSet<QString> beforeAnchor(m_imagePaths.begin(),
-                                     m_imagePaths.begin() + anchorIndex);
-    int removedBeforeAnchor = 0;
-    const QString editedPath = editedFileIn(filesToMove);
-    bool removedAny = false;
-    // Soubor, který už byl přesunut jako pár, přeskočit, pokud je i ve výběru.
-    QSet<QString> handled;
-    // Páry z paměti, sestavené jednou pro celou dávku (viz CompanionIndex).
-    std::optional<CompanionIndex> companionIndex;
-    if (!filesToMove.isEmpty() && companionListIsComplete(filesToMove.first())) {
-        companionIndex = CompanionIndex::build(m_imagePaths);
-    }
-    ScopedFlag batchFlag(m_batchRunning);
-    const bool documentReleased = releaseDisplayedDocument();
-    BatchProgress progress(this, tr("Přesun do složky"), static_cast<int>(filesToMove.size()));
-    int stepNumber = 0;
-    for (const QString &activeFile : filesToMove) {
-        if (!progress.step(stepNumber++, QFileInfo(activeFile).fileName())) {
-            break;   // uživatel zrušil — co už je přesunuté, zůstává
-        }
-        if (handled.contains(activeFile)) {
-            continue;
-        }
-        // Soubor už byl mezitím odebrán (např. jako pár předchozího souboru).
-        if (!QFile::exists(activeFile)) {
-            removedAny |= dropMissingFile(activeFile, beforeAnchor, removedBeforeAnchor);
-            continue;
-        }
-
-        bool cancelled = false;
-        const QStringList filesInAction = resolveCompanionSet(activeFile, tr("přesunout"), cancelled,
-                                                                  companionIndex ? &*companionIndex : nullptr,
-                                                                  &handled);
-        if (cancelled) {
-            continue;   // storno pro celou sadu
-        }
-
-        // Vyřeší cílové cesty pro CELOU skupinu (aktivní soubor + páry) najednou —
-        // koliduje-li kterýkoli z nich, zobrazí se jeden dialog za celou skupinu
-        // a přejmenování (stejný základ jména) se použije na všechny, aby si
-        // zachovaly shodný název. Bez dalších dotazů per-soubor. Při dávkovém
-        // přesunu (více vybraných souborů) může uživatel navíc zvolit "Zrušit
-        // vše" — pak se přeruší i zpracování zbývajících souborů ve frontě.
-        bool groupCancelled = false;
-        bool abortBatch = false;
-        const QStringList targetPaths = resolveGroupTargetPaths(
-            filesInAction, button.folder, filesToMove.size() > 1, groupCancelled, abortBatch);
-        handled.unite(QSet<QString>(filesInAction.begin(), filesInAction.end()));
-        if (groupCancelled) {
-            if (abortBatch) {
-                break;
+    const BatchResult result = runFileBatch(
+        filesToMove, tr("Přesun do složky"), tr("přesunout"), /*skipSetOfMissingFile=*/true,
+        [&](const QStringList &set, const ApplyToFile &apply) {
+            // Vyřeší cílové cesty pro CELOU skupinu (aktivní soubor + páry) najednou —
+            // koliduje-li kterýkoli z nich, zobrazí se jeden dialog za celou skupinu
+            // a přejmenování (stejný základ jména) se použije na všechny, aby si
+            // zachovaly shodný název. Při dávkovém přesunu může uživatel navíc zvolit
+            // "Zrušit vše" — pak se přeruší i zpracování zbývajících souborů.
+            bool cancelled = false;
+            bool abortBatch = false;
+            const QStringList targets = resolveGroupTargetPaths(
+                set, button.folder, filesToMove.size() > 1, cancelled, abortBatch);
+            if (cancelled) {
+                return !abortBatch;
             }
-            continue;
-        }
-
-        MoveGroup group;
-        for (int i = 0; i < filesInAction.size(); ++i) {
-            const QString &f = filesInAction.at(i);
-            // Na Windows se přehrávané video drží v paměti — zastavit PŘED
-            // každým pokusem o přesun (video mohlo být auto-přehráno i uvnitř
-            // smyčky přechodem na další soubor), jinak by bylo zamčené.
-            stopVideoIfPlaying();
-            if (!QFile::exists(f)) {
-                removedAny |= dropMissingFile(f, beforeAnchor, removedBeforeAnchor);
-                continue;
+            MoveGroup group;
+            for (qsizetype i = 0; i < set.size(); ++i) {
+                apply(set.at(i), [&] { return performSingleMove(set.at(i), targets.at(i), group); });
             }
-            if (!performSingleMove(f, targetPaths.at(i), group)) {
-                failed.append(QFileInfo(f).fileName());
-            } else {
-                ++movedCount;
-                // Odebrat z UI jen pokud je pár součástí aktuálního seznamu
-                // (pár mimo filtr se jen přesune na disku).
-                const int idx = m_imagePaths.indexOf(f);
-                if (idx >= 0) {
-                    if (beforeAnchor.contains(f)) {
-                        ++removedBeforeAnchor;
-                    }
-                    removeImageFromList(idx, /*showNext=*/false);
-                    removedAny = true;
-                }
+            if (!group.isEmpty()) {
+                appendToHistory(m_moveHistory, group);
             }
-        }
-        if (!group.isEmpty()) {
-            appendToHistory(m_moveHistory, group);
-        }
-    }
-
-    if (removedAny) {
-        showCurrentAfterRemoval(anchorIndex - removedBeforeAnchor, editedPath);
-    } else if (documentReleased && m_currentIndex >= 0 && m_currentIndex < m_imagePaths.size()) {
-        showImage(m_currentIndex);   // nic se nepřesunulo — vrátit zobrazení PDF / GIF
-    }
+            return true;
+        });
     updateMoveUndoButtonState();
-    diag::log(QStringLiteral("přesun do '%1': hotovo — přesunuto %2%3")
-                  .arg(button.name).arg(movedCount)
-                  .arg(progress.canceled() ? QStringLiteral(", přerušeno uživatelem") : QString()));
     // Neúspěch jediného souboru už i s důvodem ohlásil performSingleMove().
-    if (movedCount > 1 || progress.canceled() || (!failed.isEmpty() && movedCount + failed.size() > 1)) {
-        const QString message = czechPlural(movedCount, tr("Přesunut %1 soubor do '%2'"),
+    if (result.done > 1 || result.canceled
+        || (!result.failed.isEmpty() && result.done + result.failed.size() > 1)) {
+        const QString message = czechPlural(result.done, tr("Přesunut %1 soubor do '%2'"),
                                             tr("Přesunuty %1 soubory do '%2'"),
                                             tr("Přesunuto %1 souborů do '%2'"))
-                                    .arg(QString::number(movedCount), button.name);
-        showResultStatus(batchResultText(message, failed, progress.canceled()));
+                                    .arg(QString::number(result.done), button.name);
+        showResultStatus(batchResultText(message, result.failed, result.canceled));
     }
 }
 
