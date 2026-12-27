@@ -9,9 +9,12 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QLockFile>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QThreadPool>
 #include <QTimer>
 #include <QtConcurrent>
 
@@ -35,6 +38,11 @@ QString officeApplication(const QString &sourcePath)
         return QStringLiteral("Excel");
     }
     return QStringLiteral("PowerPoint");
+}
+
+QString lockFileName(const QString &pid)
+{
+    return QStringLiteral("instance-%1.lock").arg(pid);
 }
 
 } // namespace
@@ -72,14 +80,7 @@ OfficeConverter::OfficeConverter(QObject *parent)
     , m_timeout(new QTimer(this))
     , m_delay(new QTimer(this))
 {
-    // Zbytky po pádu aplikace — jen starší než den, ať se nesahá na jinou
-    // právě běžící instanci.
-    const QDateTime limit = QDateTime::currentDateTime().addDays(-1);
-    for (const QFileInfo &old : QDir(m_workDir).entryInfoList(QDir::Files | QDir::Hidden)) {
-        if (old.lastModified() < limit) {
-            QFile::remove(old.absoluteFilePath());
-        }
-    }
+    QThreadPool::globalInstance()->start([dir = m_workDir] { removeStaleFiles(dir); });
 
     m_delay->setSingleShot(true);
     m_delay->setInterval(kStartDelayMs);
@@ -110,6 +111,37 @@ OfficeConverter::~OfficeConverter()
     }
     for (const QString &file : std::as_const(m_createdFiles)) {
         QFile::remove(file);
+    }
+}
+
+void OfficeConverter::removeStaleFiles(const QString &workDir)
+{
+    const QDir dir(workDir);
+
+    // Zámek jde získat jen po mrtvém procesu (Qt ověřuje PID i jméno programu).
+    const QStringList locks = dir.entryList({lockFileName(QStringLiteral("*"))}, QDir::Files);
+    for (const QString &name : locks) {
+        QLockFile lock(dir.filePath(name));
+        lock.setStaleLockTime(0);   // stáří samo o mrtvé instanci nic neříká
+        if (!lock.tryLock()) {
+            continue;
+        }
+        const QString pid = name.section(u'-', 1).section(u'.', 0, 0);
+        const QStringList files = dir.entryList(
+            {QStringLiteral("pictureviewer-preview-%1-*").arg(pid)}, QDir::Files);
+        for (const QString &file : files) {
+            QFile::remove(dir.filePath(file));
+        }
+    }   // destruktor získaný zámek uvolní a smaže
+
+    static const QRegularExpression preview(QStringLiteral("^pictureviewer-preview-(\\d+)-"));
+    const QDateTime limit = QDateTime::currentDateTime().addDays(-1);
+    for (const QFileInfo &old : dir.entryInfoList(QDir::Files | QDir::Hidden)) {
+        const auto match = preview.match(old.fileName());
+        const bool locked = match.hasMatch() && dir.exists(lockFileName(match.captured(1)));
+        if (!locked && !old.fileName().endsWith(QLatin1String(".lock")) && old.lastModified() < limit) {
+            QFile::remove(old.absoluteFilePath());
+        }
     }
 }
 
@@ -199,6 +231,13 @@ void OfficeConverter::startNext()
         // Odloženě, aby volající nedostal signál ještě uvnitř tohoto volání.
         QTimer::singleShot(0, this, [this] { finish(false); });
         return;
+    }
+
+    if (!m_lock) {
+        m_lock = std::make_unique<QLockFile>(
+            m_workDir + u'/' + lockFileName(QString::number(QCoreApplication::applicationPid())));
+        m_lock->setStaleLockTime(0);
+        m_lock->tryLock();   // bez zámku chrání soubory jen jejich stáří
     }
 
     // Zdroj může být na pomalém síťovém disku — kopíruje se mimo UI vlákno

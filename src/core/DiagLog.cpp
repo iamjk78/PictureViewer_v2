@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QStandardPaths>
@@ -14,7 +15,7 @@ namespace pictureviewer::diag {
 namespace {
 
 // Strop velikosti jednoho logu — dlouhý běh nesmí zaplnit disk.
-constexpr qint64 kMaxLogBytes = 30LL * 1024 * 1024;
+constexpr qint64 kMaxLogBytes = 10LL * 1024 * 1024;
 
 struct State {
     QMutex mutex;
@@ -79,10 +80,19 @@ void start(const QString &directory, int keepFiles)
     }
 
     // Nejstarší logy pryč (názvy obsahují čas, takže abecední = chronologické).
-    QStringList existing = dir.entryList({QStringLiteral("pictureviewer-*.log")},
-                                         QDir::Files, QDir::Name);
-    while (existing.size() >= keepFiles && !existing.isEmpty()) {
-        dir.remove(existing.takeFirst());
+    const QStringList existing = dir.entryList({QStringLiteral("pictureviewer-*.log")},
+                                               QDir::Files, QDir::Name | QDir::Reversed);
+    qint64 keptBytes = 0;
+    int kept = 0;
+    bool full = false;
+    for (const QString &old : existing) {
+        keptBytes += QFileInfo(dir.filePath(old)).size();
+        full = full || kept >= keepFiles - 1 || keptBytes > (keepFiles - 1) * kMaxLogBytes;
+        if (full) {
+            dir.remove(old);
+        } else {
+            ++kept;
+        }
     }
 
     const QString name = QStringLiteral("pictureviewer-%1-%2.log")

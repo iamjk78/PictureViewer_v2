@@ -4,7 +4,9 @@
 #include <QHash>
 #include <QObject>
 #include <QString>
+#include <memory>
 
+class QLockFile;
 class QProcess;
 class QTimer;
 
@@ -29,6 +31,10 @@ public:
     static bool isAvailable(const QString &sourcePath);
     // Test: místo PowerShellu spustí zadaný program (prázdné = zpět).
     static void setProgramForTesting(const QString &program);
+
+    // Smaže kopie a PDF po spadlých instancích. Soubory běžící instance (drží
+    // zámek instance-<pid>.lock) nechá být; soubory bez zámku jen starší než den.
+    static void removeStaleFiles(const QString &workDir);
 
     // Hotové PDF pro soubor v jeho aktuální podobě, jinak prázdný řetězec.
     QString cachedPdf(const QString &sourcePath) const;
@@ -58,6 +64,7 @@ private:
     QString m_runningCopy;
     QString m_runningPdf;
     QStringList m_createdFiles;
+    std::unique_ptr<QLockFile> m_lock;   // říká ostatním instancím, že soubory patří živému procesu
     QProcess *m_process = nullptr;   // nenulový = běží převod (i fáze kopírování)
     CancelFlag m_abandonCopy = makeCancelFlag();   // uživatel odešel dřív, než se spustil Office
     QTimer *m_timeout;

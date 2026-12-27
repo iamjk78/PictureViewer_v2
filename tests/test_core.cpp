@@ -1514,8 +1514,9 @@ private slots:
     // se v temp složce hromadily donekonečna.
     void screenCapture_prunesOldScreenshotsOnly()
     {
-        const QDir dir(screenshotTempDir());
-        QVERIFY(dir.exists());
+        QTemporaryDir temp;   // nesahat na skutečnou složku snímků
+        QVERIFY(temp.isValid());
+        const QDir dir(temp.path());
 
         const QString oldFile   = dir.filePath(QStringLiteral("screenshot_pruneTestOld.png"));
         const QString freshFile = dir.filePath(QStringLiteral("screenshot_pruneTestFresh.png"));
@@ -1531,12 +1532,10 @@ private slots:
             f.close();
         }
 
-        pruneOldScreenshots(/*maxAgeHours=*/24);
+        pruneOldScreenshots(dir.path(), /*maxAgeHours=*/24);
 
         QVERIFY(!QFile::exists(oldFile));    // starší než limit → smazán
         QVERIFY(QFile::exists(freshFile));   // čerstvý → zůstává
-
-        QFile::remove(freshFile);
     }
 
     // ── ProfileManager ───────────────────────────────────────────────────────
