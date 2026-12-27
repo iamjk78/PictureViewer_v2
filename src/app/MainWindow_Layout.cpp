@@ -11,6 +11,8 @@
 
 #include <QDockWidget>
 #include <QHBoxLayout>
+#include <QLabel>
+#include <QVBoxLayout>
 #include <QResizeEvent>
 #include <QStackedWidget>
 #include <QStatusBar>
@@ -219,9 +221,106 @@ void MainWindow::showOverlayToolbar()
     m_overlayHideTimer->start();
 }
 
+// ── Hlášení bez stavového řádku ──────────────────────────────────────────────
+
+void MainWindow::setupStatusOverlay()
+{
+    m_statusOverlay = new QLabel(this);
+    m_statusOverlay->setObjectName(QStringLiteral("statusOverlay"));
+    m_statusOverlay->setTextFormat(Qt::PlainText);   // obsahuje názvy souborů
+    m_statusOverlay->setWordWrap(true);
+    m_statusOverlay->setAlignment(Qt::AlignCenter);
+    m_statusOverlay->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_statusOverlay->setStyleSheet(QStringLiteral(
+        "background-color: rgba(30, 30, 32, 220); color: #e8e6df; border-radius: 10px;"
+        "padding: 8px 14px; font-size: 14px;"));
+#ifdef Q_OS_MACOS
+    // Nad nativními náhledy dokumentů, stejně jako plovoucí lišta.
+    m_statusOverlay->setAttribute(Qt::WA_DontCreateNativeAncestors);
+    m_statusOverlay->setAttribute(Qt::WA_NativeWindow);
+#endif
+    m_statusOverlay->hide();
+
+    m_statusOverlayTimer = new QTimer(this);
+    m_statusOverlayTimer->setSingleShot(true);
+    m_statusOverlayTimer->setInterval(4000);
+    connect(m_statusOverlayTimer, &QTimer::timeout, m_statusOverlay, &QWidget::hide);
+}
+
+void MainWindow::showStatusOverlay(const QString &text)
+{
+    // Jen když stavový řádek není vidět (celá obrazovka, imerzivní vzhled).
+    // Vynechá se popis zobrazeného souboru (údaje oddělené „   |   “), průběh
+    // (končí „…“) a přehrávání — zbytek jsou výsledky a chyby akcí.
+    if (!isVisible() || !statusBar()->isHidden() || text.isEmpty()
+        || text.contains(QLatin1String("   |   ")) || text.endsWith(QStringLiteral("…"))
+        || text.startsWith(QStringLiteral("Přehráv"))) {
+        return;
+    }
+    m_statusOverlay->setText(text);
+    positionStatusOverlay();
+    m_statusOverlay->show();
+    m_statusOverlay->raise();
+    m_statusOverlayTimer->start();
+}
+
+void MainWindow::positionStatusOverlay()
+{
+    const QRect area = m_centralStack->geometry();
+    m_statusOverlay->ensurePolished();
+    const int textWidth = m_statusOverlay->fontMetrics().horizontalAdvance(m_statusOverlay->text());
+    const int width = qBound(100, textWidth + 40, qMax(100, qMin(640, area.width() - 32)));
+    m_statusOverlay->resize(width, m_statusOverlay->heightForWidth(width));
+    m_statusOverlay->move(area.center().x() - width / 2, area.top() + 16);
+#ifdef Q_OS_MACOS
+    QPainterPath outline;
+    outline.addRoundedRect(m_statusOverlay->rect(), 10, 10);
+    m_statusOverlay->setMask(QRegion(outline.toFillPolygon().toPolygon()));
+#endif
+}
+
+// ── Úvodní nápověda ──────────────────────────────────────────────────────────
+
+void MainWindow::setupEmptyHint()
+{
+    m_emptyHint = new QWidget(m_centralStack);
+    m_emptyHint->setObjectName(QStringLiteral("emptyHint"));
+    auto *layout = new QVBoxLayout(m_emptyHint);
+    layout->setSpacing(12);
+    auto *text = new QLabel(tr("Otevřete složku nebo obrázek, nebo je sem přetáhněte."), m_emptyHint);
+    text->setAlignment(Qt::AlignCenter);
+    layout->addWidget(text);
+    auto *button = new QPushButton(tr("Otevřít složku…"), m_emptyHint);
+    button->setFocusPolicy(Qt::TabFocus);
+    connect(button, &QPushButton::clicked, m_openFolderAction, &QAction::trigger);
+    layout->addWidget(button, 0, Qt::AlignHCenter);
+
+    m_centralStack->installEventFilter(this);
+    connect(m_centralStack, &QStackedWidget::currentChanged, this, [this] { updateEmptyHint(); });
+}
+
+void MainWindow::updateEmptyHint()
+{
+    if (m_emptyHint == nullptr) {
+        return;
+    }
+    const bool nothingLoaded = m_currentFolder.isEmpty() && m_imagePaths.isEmpty()
+        && m_contentKind == contentstate::ContentKind::None
+        && !m_scanRunning && !m_restoreProbePending;
+    m_emptyHint->setVisible(nothingLoaded);
+    if (nothingLoaded) {
+        m_emptyHint->adjustSize();
+        m_emptyHint->move(m_centralStack->rect().center() - m_emptyHint->rect().center());
+        m_emptyHint->raise();
+    }
+}
+
 void MainWindow::resizeEvent(QResizeEvent *event)
 {
     QMainWindow::resizeEvent(event);
+    if (m_statusOverlay != nullptr && m_statusOverlay->isVisible()) {
+        positionStatusOverlay();
+    }
     if (m_overlayToolbar != nullptr && m_overlayToolbar->isVisible()) {
         positionOverlayToolbar();
     }

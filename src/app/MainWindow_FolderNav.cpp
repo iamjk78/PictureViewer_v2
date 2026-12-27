@@ -104,7 +104,7 @@ void MainWindow::refreshFolderNavData()
         updateFolderNavButton(m_folderNavUpButton,    QStringLiteral("▲"), {}, false);
         updateFolderNavButton(m_folderNavLeftButton,  QStringLiteral("◀"), {}, false);
         updateFolderNavButton(m_folderNavRightButton, QStringLiteral("▶"), {}, false);
-        updateFolderNavButton(m_folderNavDownButton,  QStringLiteral("▼"), {}, false);
+        refreshFolderNavDownButton();
         return;
     }
 
@@ -154,9 +154,12 @@ void MainWindow::refreshFolderNavDownButton()
         return;
     }
     // Po zrušeném nebo neúspěšném skenu výpis téhle složky není — přečíst ho.
-    const FolderNavResult down = m_subfolderNamesFolder == m_currentFolder
-        ? FolderNavigator::firstSubfolderFromListing(m_currentFolder, m_subfolderNames)
-        : FolderNavigator::firstSubfolder(m_currentFolder);
+    FolderNavResult down;
+    if (!m_currentFolder.isEmpty()) {
+        down = m_subfolderNamesFolder == m_currentFolder
+            ? FolderNavigator::firstSubfolderFromListing(m_currentFolder, m_subfolderNames)
+            : FolderNavigator::firstSubfolder(m_currentFolder);
+    }
     updateFolderNavButton(m_folderNavDownButton, QStringLiteral("▼"), down, false);
 }
 

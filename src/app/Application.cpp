@@ -7,11 +7,13 @@
 #include <QSysInfo>
 #include <QFileOpenEvent>
 #include <QImageReader>
+#include <QLibraryInfo>
 #include <QPainter>
 #include <QPixmap>
 #include <QProcess>
 #include <QProxyStyle>
 #include <QTimer>
+#include <QTranslator>
 #include <QDebug>
 #include <QElapsedTimer>
 
@@ -48,6 +50,25 @@ public:
 } // namespace
 
 namespace pictureviewer {
+
+bool installCzechQtTranslation(QCoreApplication &app)
+{
+    // Vývojová instalace Qt, pak vedle aplikace (bundle / složka s exe), pak zdroje.
+    const QStringList directories = {
+        QLibraryInfo::path(QLibraryInfo::TranslationsPath),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/../Resources/translations"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/translations"),
+        QStringLiteral(":/i18n"),
+    };
+    auto translator = std::make_unique<QTranslator>();
+    for (const QString &directory : directories) {
+        if (translator->load(QStringLiteral("qtbase_cs"), directory)) {
+            translator->setParent(&app);
+            return app.installTranslator(translator.release());
+        }
+    }
+    return false;
+}
 
 // PictureViewerApplication implementation
 PictureViewerApplication::PictureViewerApplication(int &argc, char **argv)
@@ -125,6 +146,10 @@ Application::Application(int &argc, char **argv)
     // Trvalý lokální log pro vyhodnocování výkonu (nikdy se neodesílá).
     diag::start(diag::defaultDirectory());
     diag::log(QStringLiteral("Qt %1, %2").arg(QLatin1String(qVersion()), QSysInfo::prettyProductName()));
+
+    if (!installCzechQtTranslation(*m_qtApplication)) {
+        diag::log(QStringLiteral("český překlad Qt (qtbase_cs) nenalezen"));
+    }
 
     // Hlídač zamrznutí UI vlákna: tikne po 100 ms, větší mezera = UI bylo blokované.
     auto *stallTimer = new QTimer(m_qtApplication.get());
