@@ -6,6 +6,7 @@
 #include "core/DiagLog.hpp"
 #include <QAudioOutput>
 #include <QFileInfo>
+#include <QMediaFormat>
 #include <QMediaMetaData>
 #include <QGraphicsScene>
 #include <QGraphicsVideoItem>
@@ -20,6 +21,8 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QVideoFrame>
+#include <QVideoSink>
 
 namespace pictureviewer {
 
@@ -66,18 +69,26 @@ VideoPlayer::VideoPlayer(SettingsManager *settings, QWidget *parent)
         positionOverlay();
     });
 
-    // Timeout pro poškozené/zaseknuté soubory — 15 s od playFile() do načtení.
+    // Timeout pro poškozené/zaseknuté soubory — 15 s od playFile() do načtení
+    // a dalších 15 s do prvního snímku.
     m_loadTimeoutTimer = new QTimer(this);
     m_loadTimeoutTimer->setSingleShot(true);
     m_loadTimeoutTimer->setInterval(15000);
     connect(m_loadTimeoutTimer, &QTimer::timeout, this, [this] {
+        const bool withoutPicture = m_player->hasVideo();
+        if (withoutPicture && m_player->playbackState() == QMediaPlayer::PausedState) {
+            return;
+        }
         m_bufferOverlay->hide();
         // stopPlayback() → stopped() → MainWindow přepíše status bar;
         // chybu proto emitovat až PO něm, aby zůstala viditelná.
         stopPlayback();
+        const QString name = shownName(QFileInfo(m_currentPath).fileName());
         emit playbackError(
-            tr("Video se nepodařilo načíst (%1) — soubor může být poškozený.")
-                .arg(shownName(QFileInfo(m_currentPath).fileName())));
+            withoutPicture
+                ? tr("Obraz videa %1 se nepodařilo zobrazit — tento počítač jeho kodek "
+                     "nejspíš nepodporuje.").arg(name)
+                : tr("Video se nepodařilo načíst (%1) — soubor může být poškozený.").arg(name));
     });
 
     // ── Overlay pro stav bufferu ──────────────────────────────────────────────
@@ -241,6 +252,9 @@ void VideoPlayer::recreatePlayer()
     }
 
     m_videoItem = new QGraphicsVideoItem();
+    // Poměr stran drží applyZoom() velikostí položky — položka sama nepočítá
+    // s otočením z metadat a video na výšku by ořízla.
+    m_videoItem->setAspectRatioMode(Qt::IgnoreAspectRatio);
     m_scene->addItem(m_videoItem);
 
     m_player = new QMediaPlayer(this);
@@ -251,8 +265,7 @@ void VideoPlayer::recreatePlayer()
     connect(m_videoItem, &QGraphicsVideoItem::nativeSizeChanged,
             this, [this](const QSizeF &size) {
                 if (size.isValid()) {
-                    m_videoItem->setPos(0, 0);
-                    m_scene->setSceneRect(QRectF(QPointF(0, 0), size));
+                    m_loadTimeoutTimer->stop();   // první snímek dorazil
                     applyZoom();
                 }
             });
@@ -285,8 +298,14 @@ void VideoPlayer::recreatePlayer()
                 // Nepodporovaný formát se opakováním nespraví.
                 if (error != QMediaPlayer::FormatError && m_playAttempt < MaxPlayAttempts) {
                     m_playAttempt++;
+                    m_manualLoop = true;
                     m_loadTimeoutTimer->stop();
                     m_bufferOverlay->hide();
+                    // Hned, ne až při dalším pokusu: FFmpeg hlásí tutéž chybu
+                    // mnohokrát za sebou a vyčerpal by všechny pokusy najednou.
+                    // setSource() na starém přehrávači by ohlásil stopped() —
+                    // hlavní okno by se vrátilo k obrázku a video hrálo skryté.
+                    recreatePlayer();
                     emit playbackRetryStarted(m_playAttempt, MaxPlayAttempts);
                     QTimer::singleShot(RetryDelayMs, this, [this, generation = m_playGeneration] {
                         if (generation == m_playGeneration) {
@@ -299,9 +318,12 @@ void VideoPlayer::recreatePlayer()
                     m_bufferOverlay->hide();
                     stopPlayback();
                     const QString name = QFileInfo(m_currentPath).fileName();
-                    emit playbackError(
-                        tr("Video %1 se nepodařilo přehrát: %2")
-                            .arg(shownName(name), message.isEmpty() ? tr("neznámá chyba") : message));
+                    QString reason = message.isEmpty() ? tr("neznámá chyba") : message;
+                    if (error == QMediaPlayer::FormatError) {
+                        reason = tr("soubor je poškozený nebo má nepodporovaný formát.");
+                    }
+                    emit playbackError(tr("Video %1 se nepodařilo přehrát: %2")
+                                           .arg(shownName(name), reason));
                 }
             });
 
@@ -315,6 +337,7 @@ void VideoPlayer::playFile(const QString &path)
 {
     ++m_playGeneration;
     m_playAttempt = 0;
+    m_manualLoop  = false;
     m_currentPath  = path;
     m_rotationDeg  = 0;
 
@@ -463,9 +486,17 @@ void VideoPlayer::applyZoom()
     // Otáčí se kolem STŘEDU videa a scéna odpovídá otočenému obdélníku — kolem
     // počátku (0,0) by po 90° leželo video v záporných souřadnicích mimo scénu
     // (posunuté / oříznuté).
-    const QSizeF native = m_videoItem->nativeSize();
+    // nativeSize je rozměr PŘED otočením z metadat (videa z telefonu na výšku).
+    QSizeF shown = m_videoItem->nativeSize();
+    const QVideoFrame frame = m_videoItem->videoSink()->videoFrame();
+    const int metaRotation = static_cast<int>(frame.surfaceFormat().rotation())
+                             + static_cast<int>(frame.rotation());
+    if (metaRotation % 180 != 0) {
+        shown.transpose();
+    }
+    m_videoItem->setSize(shown);
     m_videoItem->setPos(0, 0);
-    m_videoItem->setTransformOriginPoint(native.width() / 2, native.height() / 2);
+    m_videoItem->setTransformOriginPoint(shown.width() / 2, shown.height() / 2);
     m_scene->setSceneRect(m_videoItem->sceneBoundingRect());
     m_view->fitInView(m_videoItem, Qt::KeepAspectRatio);
     if (m_zoomMultiplier > 1.0)
@@ -524,6 +555,18 @@ void VideoPlayer::onPlaybackStateChanged(int state)
         m_playPauseBtn->setText(QStringLiteral("▶"));
         break;
     case QMediaPlayer::StoppedState:
+        if (m_manualLoop && m_player->duration() > 0
+            && m_player->position() >= m_player->duration()) {
+            // Čerstvý přehrávač: play() na tom dohraném by se přetáčel na začátek,
+            // a to je právě to, co u těchto souborů nejde.
+            QTimer::singleShot(0, this, [this, generation = m_playGeneration] {
+                if (generation == m_playGeneration) {
+                    recreatePlayer();
+                    retryPlayFile();
+                }
+            });
+            break;
+        }
         m_loadTimeoutTimer->stop();
         m_player->setSource(QUrl());
         if (!m_stoppingQuietly) {
@@ -557,10 +600,17 @@ void VideoPlayer::emitVideoMeta()
     vm.resolution    = md.value(QMediaMetaData::Resolution).toSize();
     vm.durationMs    = md.value(QMediaMetaData::Duration).toLongLong();
     // Tato pole závisí na backendu — na macOS/AVFoundation nejsou dostupná přes Qt.
-    vm.videoCodec    = md.value(QMediaMetaData::VideoCodec).toString();
+    // FFmpeg u kodeků mimo výčet Qt (WMV2, FLV1…) hlásí „Unspecified“.
+    const QVariant videoCodec = md.value(QMediaMetaData::VideoCodec);
+    if (videoCodec.value<QMediaFormat::VideoCodec>() != QMediaFormat::VideoCodec::Unspecified) {
+        vm.videoCodec = videoCodec.toString();
+    }
     vm.videoBitRate  = md.value(QMediaMetaData::VideoBitRate).toInt();
     vm.frameRate     = md.value(QMediaMetaData::VideoFrameRate).toDouble();
-    vm.audioCodec    = md.value(QMediaMetaData::AudioCodec).toString();
+    const QVariant audioCodec = md.value(QMediaMetaData::AudioCodec);
+    if (audioCodec.value<QMediaFormat::AudioCodec>() != QMediaFormat::AudioCodec::Unspecified) {
+        vm.audioCodec = audioCodec.toString();
+    }
     emit videoMetadataReady(vm);
 }
 
@@ -580,7 +630,14 @@ void VideoPlayer::onMediaStatusChanged(int status)
     }
     case QMediaPlayer::LoadedMedia:
     case QMediaPlayer::BufferedMedia:
-        m_loadTimeoutTimer->stop();
+        // Kodek, který neumí dekódovat (AV1 bez podpory v hardwaru), FFmpeg
+        // neohlásí jako chybu: hraje zvuk a obraz zůstane černý. Čeká se proto
+        // až na první snímek.
+        if (m_player->hasVideo() && !m_videoItem->nativeSize().isValid()) {
+            m_loadTimeoutTimer->start();
+        } else {
+            m_loadTimeoutTimer->stop();
+        }
         m_bufferOverlay->hide();
         emitVideoMeta();
         break;
@@ -604,13 +661,9 @@ void VideoPlayer::retryPlayFile()
     if (m_currentPath.isEmpty()) {
         return;
     }
-    // setSource() na starém přehrávači by ohlásil stopped() — hlavní okno by se
-    // vrátilo k obrázku a video by hrálo skryté.
-    recreatePlayer();
     m_videoItem->setRotation(m_rotationDeg);
     m_player->setSource(QUrl::fromLocalFile(m_currentPath));
-    m_player->setLoops(QMediaPlayer::Infinite);
-    m_player->play();
+    m_player->play();   // smyčku řeší m_manualLoop
     m_loadTimeoutTimer->start();
 }
 
