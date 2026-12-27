@@ -125,11 +125,16 @@ private:
     // Vizuální rotace videa v násobcích 90°.
     int     m_rotationDeg    = 0;
 
-    // Timeout pro případ zaseknutého/poškozeného souboru (15 s).
+    // Timeout pro případ zaseknutého/poškozeného souboru nebo chybějícího obrazu.
     QTimer *m_loadTimeoutTimer = nullptr;
 
     // Retry mechanismus pro případ selhání přehrávání
     int m_playAttempt = 0;
+    // Opakovaný pokus nepoužívá QMediaPlayer::Infinite, ale po konci se spustí
+    // znovu sám. FFmpeg se kvůli nekonečné smyčce přetáčí na začátek už během
+    // hraní a u souborů, kde to nejde (FLV se zvukem začínajícím před obrazem),
+    // hlásí chybu, i když jednorázově hrají v pořádku.
+    bool m_manualLoop = false;
     // Zvyšuje se při každém playFile() / zastavení. Odložený opakovaný pokus si
     // ji zapamatuje a zahodí se, pokud mezitím uživatel video opustil — jinak by
     // retryPlayFile() po 250 ms oživil skryté přehrávání (se zvukem, na Windows
