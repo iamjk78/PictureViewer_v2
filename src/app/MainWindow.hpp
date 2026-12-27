@@ -432,7 +432,6 @@ private:
     QList<int> m_categoryFilterIds;   // vybrané kategorie pro filtrování
     QMap<int, QPushButton*> m_categoryButtons;  // mapa: categoryId → assignment button widget
     QMap<int, QPushButton*> m_categoryFilterButtons;  // mapa: categoryId → filter button widget
-    QWidget *m_filterButtonsContainer = nullptr;  // kontejner pro filtr tlačítka
     FolderScanWorker *m_folderScanWorker;
     ImageLoader *m_imageLoader = nullptr;
     QString m_pendingDisplayPath;   // cesta, jejíž dekódování čeká na zobrazení
