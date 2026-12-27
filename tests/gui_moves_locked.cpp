@@ -130,7 +130,31 @@ private slots:
         QVERIFY(!QFile::exists(from));
     }
 
+    void readOnlySourceCanBeRemoved()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("a.jpg");
+        writeText(path, "x");
+        QVERIFY(QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::ReadUser));
+        QVERIFY(removeMovedSource(path));
+        QVERIFY(!QFile::exists(path));
+    }
+
 #ifdef Q_OS_WIN
+    void readOnlyFlagReturnsWhenRemovalFails()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("a.jpg");
+        writeText(path, "x");
+        QVERIFY(QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::ReadUser));
+        QFile holder(path);
+        QVERIFY(holder.open(QIODevice::ReadOnly));
+        QVERIFY(!removeMovedSource(path));
+        QVERIFY(!(QFile::permissions(path) & QFileDevice::WriteUser));
+        holder.close();
+        QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    }
+
     void openFileIsRetriedUntilReleased()
     {
         QTemporaryDir dir;
@@ -166,6 +190,44 @@ private slots:
         QCOMPARE(allNames(target.path()), QStringList());
         QCOMPARE(allNames(source.path()), QStringList{"a.jpg"});
         QCOMPARE(readText(from), QByteArray("zdroj"));
+    }
+
+    void failedSourceRemoval_data()
+    {
+        QTest::addColumn<bool>("sourceVanishes");
+        QTest::newRow("source stays") << false;
+        QTest::newRow("source vanishes") << true;   // síť ohlásí chybu, i když smazala
+    }
+
+    // Aspoň jeden exemplář musí vždy zůstat — a jen jeden, je-li zdroj celý.
+    void failedSourceRemoval()
+    {
+        QFETCH(bool, sourceVanishes);
+        TestVolume volume(QStringLiteral("APFS"));
+        if (!volume.isMounted()) {
+            QSKIP("druhý svazek se nepodařilo připojit");
+        }
+        QTemporaryDir dir;
+        const QString from = dir.filePath("a.jpg");
+        const QString to = volume.filePath("a.jpg");
+        writeText(from, "jediný");
+        const QByteArray folder = QFile::encodeName(dir.path());
+        ::chmod(folder.constData(), 0555);   // smazat zdroj nejde
+        const auto unlock = qScopeGuard([&] { ::chmod(folder.constData(), 0755); });
+        QTimer timer;
+        timer.setSingleShot(true);
+        connect(&timer, &QTimer::timeout, this, [&] {
+            ::chmod(folder.constData(), 0755);
+            QFile::remove(from);
+            ::chmod(folder.constData(), 0555);
+        });
+        if (sourceVanishes) {
+            timer.start(300);
+        }
+        QCOMPARE(moveFile(from, to), sourceVanishes);
+        QCOMPARE(QFile::exists(from), !sourceVanishes);
+        QCOMPARE(QFile::exists(to), sourceVanishes);
+        QCOMPARE(readText(sourceVanishes ? to : from), QByteArray("jediný"));
     }
 
     void ownLockedCopyIsRemoved()

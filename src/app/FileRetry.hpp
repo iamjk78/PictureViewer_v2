@@ -170,6 +170,26 @@ inline bool copyForMove(const QString &from, const QString &copyPath)
         && sourceNow.size() == size && sourceNow.lastModified() == modified;
 }
 
+// Smaže zdroj po ověřené kopii. Windows nesmaže soubor jen pro čtení, příznak se
+// proto na tu chvíli odebere.
+inline bool removeMovedSource(const QString &path)
+{
+#ifdef Q_OS_WIN
+    const QFileDevice::Permissions permissions = QFile::permissions(path);
+    const bool readOnly = !(permissions & QFileDevice::WriteUser);
+    if (readOnly) {
+        QFile::setPermissions(path, permissions | QFileDevice::WriteOwner | QFileDevice::WriteUser);
+    }
+    const bool removed = tryWithRetry([&] { return QFile::remove(path); });
+    if (readOnly && !removed) {
+        QFile::setPermissions(path, permissions);
+    }
+    return removed;
+#else
+    return tryWithRetry([&] { return QFile::remove(path); });
+#endif
+}
+
 // Přesun souboru; existující cíl nikdy nepřepíše. Mezi disky je to kopie
 // a smazání zdroje: zachová čas změny (řazení podle data) a opakuje jen to
 // smazání, ne celou kopii.
@@ -191,10 +211,18 @@ inline bool moveFile(const QString &from, const QString &to)
         removeOwnCopy(partial);
         return false;
     }
-    if (tryWithRetry([&] { return QFile::remove(from); })) {
+    if (removeMovedSource(from)) {
         return true;
     }
-    removeOwnCopy(to);   // zdroj zůstal — nenechávat dva
+    // Síť umí ohlásit chybu i po provedeném smazání a zdroj mohl smazat i někdo
+    // jiný nebo odpojený disk — pak je kopie jediný dosažitelný exemplář.
+    const QFileInfo remaining(from);
+    if (!remaining.exists() && !remaining.isSymLink()) {
+        return true;
+    }
+    if (remaining.size() == QFileInfo(to).size()) {
+        removeOwnCopy(to);   // zdroj zůstal celý — nenechávat dva
+    }
     return false;
 }
 
