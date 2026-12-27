@@ -53,6 +53,22 @@ target_link_libraries(picture_viewer_core
         Qt6::Pdf
 )
 
+# České překlady textů samotného Qt (standardní tlačítka, dialogy). Vložené do
+# programu jsou na všech platformách i v testech na stejném místě: :/i18n/*.qm
+set(qt_translations)
+foreach(name qtbase_cs qtmultimedia_cs)
+    set(file "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_TRANSLATIONS}/${name}.qm")
+    if(EXISTS "${file}")
+        set_source_files_properties("${file}" PROPERTIES QT_RESOURCE_ALIAS "${name}.qm")
+        list(APPEND qt_translations "${file}")
+    else()
+        message(WARNING "Qt translation not found, standard texts stay in English: ${file}")
+    endif()
+endforeach()
+if(qt_translations)
+    qt_add_resources(picture_viewer_core qt_translations PREFIX "/i18n" FILES ${qt_translations})
+endif()
+
 if(APPLE)
     target_link_libraries(picture_viewer_core
         PUBLIC

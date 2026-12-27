@@ -30,6 +30,8 @@ target_link_libraries(picture_viewer_tests
 )
 
 add_test(NAME core_tests COMMAND picture_viewer_tests)
+# Bez oken na obrazovce, stejně jako u testů okna níže.
+set_tests_properties(core_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # ── Testy okna ───────────────────────────────────────────────────────────────
 # Staví skutečné MainWindow. Každý soubor gui_*.cpp je samostatný program s
