@@ -6,6 +6,7 @@
 #include "core/CloudFile.hpp"
 #include <QCryptographicHash>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QImage>
 #include <QMediaPlayer>
@@ -67,6 +68,7 @@ void VideoThumbnailWorker::retarget(const QStringList &paths, int generation, in
                   .arg(paths.size()).arg(foregroundCount).arg(m_generation).arg(generation));
     if (generation != m_generation) {
         m_attempted.clear();   // nový seznam souborů — dosavadní paměť neplatí
+        m_succeeded.clear();
         m_tailPauseActive = false;
         m_tailPauseTimer->stop();
     }
@@ -84,9 +86,17 @@ void VideoThumbnailWorker::retarget(const QStringList &paths, int generation, in
         abortCurrent();
     }
 
+    // Rozdělané video z ocasu se mezitím stalo viditelným — výsledek vydat.
+    if (m_foreground.contains(m_currentPath)) {
+        m_currentIsTail = false;
+    }
+
     m_queue.clear();
+    QSet<QString> queued;   // viditelné video bývá i v ocasu
     for (const QString &path : paths) {
-        if (path != m_currentPath && !m_attempted.contains(path)) {
+        const bool done = m_succeeded.contains(path) && !m_foreground.contains(path);
+        if (path != m_currentPath && !done && !m_attempted.contains(path) && !queued.contains(path)) {
+            queued.insert(path);
             m_queue.append(path);
         }
     }
@@ -122,6 +132,7 @@ void VideoThumbnailWorker::cancel()
     m_tailPauseActive = false;
     m_queue.clear();
     m_attempted.clear();
+    m_succeeded.clear();
     m_currentPath.clear();
     if (m_state != State::Idle) {
         m_state = State::Idle;
@@ -221,11 +232,21 @@ void VideoThumbnailWorker::processNext()
     // nic a ve složce s videi, kde se hned spustí přehrávání, se hotové
     // miniatury nezobrazily, dokud se přehrávání nezastavilo.)
     // Po jedné za průchod event loopou, ať se UI nezasekne u velké složky.
-    const QImage cached = loadFromCache(m_queue.first());
-    if (!cached.isNull()) {
+    // Videu z ocasu stačí, že miniatura v cache je.
+    const bool isTail = !m_foreground.contains(m_queue.first());
+    if (isTail && !cacheUsable()) {
+        m_queue.removeFirst();   // cache mezitím vypnutá, nebylo by kam ukládat
+        QMetaObject::invokeMethod(this, &VideoThumbnailWorker::processNext,
+                                  Qt::QueuedConnection);
+        return;
+    }
+    const QImage cached = isTail ? QImage() : loadFromCache(m_queue.first());
+    if (!cached.isNull() || (isTail && QFile::exists(cacheFilePath(m_queue.first())))) {
         const QString path = m_queue.takeFirst();
-        m_attempted.insert(path);
-        emit thumbnailReady(m_generation, path, cached);
+        m_succeeded.insert(path);
+        if (!isTail) {
+            emit thumbnailReady(m_generation, path, cached);
+        }
         emit videoHandled(m_generation, path);
         QMetaObject::invokeMethod(this, &VideoThumbnailWorker::processNext,
                                   Qt::QueuedConnection);
@@ -252,13 +273,13 @@ void VideoThumbnailWorker::processNext()
     // Po vygenerované miniatuře z ocasu (zahřívání cache) pauza — video se čte
     // po síti celé a nechceme zahltit spojení jedním za druhým. Videa z
     // popředí (viditelná) pauzu nemají.
-    if (m_tailPauseActive && !m_foreground.contains(m_queue.first())) {
+    if (m_tailPauseActive && isTail) {
         m_state = State::Idle;
         return;
     }
 
     m_currentPath = m_queue.takeFirst();
-    m_currentIsTail = !m_foreground.contains(m_currentPath);
+    m_currentIsTail = isTail;
     m_attempted.insert(m_currentPath);
     m_state = State::Loading;
     m_player->setSource(QUrl::fromLocalFile(m_currentPath));
@@ -340,7 +361,11 @@ void VideoThumbnailWorker::finishCurrent(const QImage &image)
                        image.isNull() ? QStringLiteral("SELHALA") : QStringLiteral("hotovo"))
                   .arg(m_queue.size()));
     if (!image.isNull()) {
-        emit thumbnailReady(m_generation, m_currentPath, image);
+        m_attempted.remove(m_currentPath);
+        m_succeeded.insert(m_currentPath);
+        if (!m_currentIsTail) {
+            emit thumbnailReady(m_generation, m_currentPath, image);
+        }
     }
     emit videoHandled(m_generation, m_currentPath);
     m_currentPath.clear();
@@ -370,7 +395,7 @@ QString VideoThumbnailWorker::cacheFilePath(const QString &path) const
 
 QImage VideoThumbnailWorker::loadFromCache(const QString &path) const
 {
-    if (!m_diskCacheEnabled || m_diskCacheDir.isEmpty()) {
+    if (!cacheUsable()) {
         return {};
     }
     return QImage(cacheFilePath(path));
@@ -378,7 +403,7 @@ QImage VideoThumbnailWorker::loadFromCache(const QString &path) const
 
 void VideoThumbnailWorker::saveToCache(const QString &path, const QImage &image) const
 {
-    if (!m_diskCacheEnabled || m_diskCacheDir.isEmpty() || image.isNull()) {
+    if (!cacheUsable() || image.isNull()) {
         return;
     }
     const QString cf = cacheFilePath(path);

@@ -32,12 +32,14 @@ public:
     // skutečně generované miniatuře se počká kTailPauseMs a rozdělané video
     // z ocasu se ZRUŠÍ, jakmile ho nový seznam už nechce (uživatel se začal
     // něčím zabývat) — jedno video přes síť je desítky MB a 4–11 s čtení.
+    // Ocas jen plní diskovou cache: hlásí videoHandled, thumbnailReady ne.
     // generation se vrátí beze změny v každém thumbnailReady — volající
     // (MainWindow) předá ThumbnailPanel::generation(), aby příjemce poznal a
     // zahodil doručení patřící k už nahrazenému (zastaralému) seznamu souborů.
-    // Video, které se v rámci jedné generace už zpracovávalo (i neúspěšně),
-    // se znovu nezařadí — jinak by se při každém posunu seznamu opakovaně
-    // otevíralo video, které se nedá přehrát, a čekalo se na jeho timeout.
+    // Video, které se v rámci jedné generace nepovedlo, se znovu nezařadí —
+    // jinak by se při každém posunu seznamu opakovaně otevíralo video, které
+    // se nedá přehrát, a čekalo se na jeho timeout. Hotové se znovu vydá, jen
+    // když je v popředí (panel mezitím jeho ikonu uvolnil).
     void retarget(const QStringList &paths, int generation, int foregroundCount);
     void cancel();
 
@@ -48,7 +50,11 @@ public:
     void suspend();
     void resume();
     // Soubor se mezitím stáhl z cloudu — smí se zkusit znovu.
-    void forget(const QString &path) { m_attempted.remove(path); }
+    void forget(const QString &path)
+    {
+        m_attempted.remove(path);
+        m_succeeded.remove(path);
+    }
 
     // Nastavení diskové cache se dá měnit za běhu (menu Nastavení → Cache
     // miniatur). Bez toho by generátor zůstal u hodnot z konstruktoru a psal
@@ -77,6 +83,7 @@ private:
     QString cacheFilePath(const QString &path) const;
     QImage loadFromCache(const QString &path) const;
     void saveToCache(const QString &path, const QImage &image) const;
+    bool cacheUsable() const { return m_diskCacheEnabled && !m_diskCacheDir.isEmpty(); }
     void finishCurrent(const QImage &image);
     // Přeruší rozpracované video BEZ vydání miniatury a zapomene, že se o ně
     // zkoušelo — zkusí se znovu, až bude zase klid.
@@ -98,7 +105,9 @@ private:
     bool          m_currentIsTail = false;
     bool          m_tailPauseActive = false;
     QTimer       *m_tailPauseTimer = nullptr;
-    QSet<QString> m_attempted;   // už zpracovaná (ok i neúspěšná) v aktuální generaci
+    // V aktuální generaci: rozdělané a neúspěšné / úspěšně zpracované.
+    QSet<QString> m_attempted;
+    QSet<QString> m_succeeded;
     QString       m_currentPath;
     int           m_generation = 0;
     State         m_state      = State::Idle;

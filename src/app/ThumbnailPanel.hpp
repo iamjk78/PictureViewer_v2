@@ -5,7 +5,6 @@
 #include <QElapsedTimer>
 #include <QHash>
 #include <QListWidget>
-#include <QPersistentModelIndex>
 #include <QPointer>
 #include <QSet>
 #include <QSharedPointer>
@@ -150,7 +149,8 @@ signals:
 private slots:
     void onItemClicked(QListWidgetItem *item);
     void onThumbnailReady(int generation, const QString &path, const QImage &image);
-    void onForegroundWorkerFinished(int generation, quint64 workerId, const QString &path);
+    void onForegroundWorkerFinished(int generation, quint64 workerId, const QString &path, bool large);
+    void onLargeImagePostponed(int generation, const QString &path);
     void onWarmWorkerFinished(int generation, const QSharedPointer<WorkerControl> &control);
 
 private:
@@ -164,8 +164,19 @@ private:
     // Zjistí viditelné položky + okolí, přeuspořádá frontu čekajících miniatur
     // (nejdřív viditelné, od středu) a oznámí seznam potřebných videí.
     void updateWantedThumbnails();
-    // Spustí další workery, dokud jich neběží kThumbnailThreads.
+    // Spustí další workery, dokud jich neběží kThumbnailThreads (a jeden velký).
     void dispatchThumbnails();
+    void startThumbnailWorker(const QString &path, bool large);
+    bool foregroundBusy() const
+    {
+        return m_activeCount != 0 || m_largeActive || !m_pendingThumbs.isEmpty() || !m_largePending.isEmpty();
+    }
+    bool diskCacheUsable() const { return m_diskCacheEnabled && !m_diskCacheDir.isEmpty(); }
+    // Vrátí položce zástupnou ikonu; miniatura se při návratu načte z diskové cache.
+    void releaseThumbnail(QListWidgetItem *item);
+    void setThumbnail(const QString &path, const QImage &image, bool releasable);
+    // Ikona, než se miniatura vygeneruje (obrázky a PDF žádnou nemají).
+    QIcon placeholderIcon(const QString &suffix);
     // Zruší a odpojí všechny běžící workery (nový seznam / ukončení).
     void cancelActiveWorkers();
     void applyThumbSize(int size);
@@ -214,7 +225,7 @@ private:
     bool m_idleReady = false;      // uplynula doba klidu
     bool m_warmPrepared = false;   // pro aktuální seznam už byly seznamy sestaveny a worker spuštěn
     bool m_videoWarmupActive = false;   // videa z ocasu se právě mají generovat
-    QStringList m_visibleVideos;   // videa z posledního přepočtu (viditelná + okolí)
+    QStringList m_visibleVideos;   // videa bez miniatury z posledního přepočtu (viditelná + okolí)
     QStringList m_warmVideoTail;   // ostatní videa složky, až za nimi
     int m_centerRow = 0;
 
@@ -224,6 +235,12 @@ private:
     // (Dřív QSet raw ukazatelů + disconnect/deleteLater — viz komentář u
     // WorkerControl; opakované pády kvůli ukazateli na smazaný worker.)
     int m_activeCount = 0;
+    // Velké obrázky (viz ThumbnailWorker::setPostponeLarge) jdou po jednom
+    // vlastním fondem. Druhé vlákno je jen pro nový seznam, když předchozí
+    // vlákno ještě visí ve čtení.
+    QThreadPool m_largePool;
+    QStringList m_largePending;    // zabrané (claims), nejdůležitější první
+    bool m_largeActive = false;
     QSharedPointer<WorkerControl> m_foregroundControl = QSharedPointer<WorkerControl>::create();
     quint64 m_nextWorkerId = 0;   // jen pro log
     // Cesty, pro které se už miniatura spustila / vygenerovala v této generaci
@@ -244,15 +261,12 @@ private:
     QSharedPointer<FileStampIndex> m_stamps;
     int m_doneCount = 0;                 // miniatury dokončené v popředí od posledního loadImages
     QElapsedTimer m_statsTimer;
-    // O(1) lookup by path. QPersistentModelIndex (ne surový QListWidgetItem*):
-    // přežívá posuny řádků při mazání uprostřed seznamu a při smazání svého
-    // řádku se sám zneplatní — asynchronně doručený náhled (ThumbnailWorker /
-    // VideoThumbnailWorker) tak NIKDY nemůže sáhnout na uvolněnou položku,
-    // ať už ji smazala kterákoli cesta (use-after-free viděný v crash
-    // reportech v setVideoThumbnail).
-    QHash<QString, QPersistentModelIndex> m_pathToIndex;
-    // Bezpečný převod: vrátí položku pro cestu, nebo nullptr (neexistuje /
-    // řádek už byl smazán).
+    // Položka podle cesty. Klíč je vždy aktuální cesta položky (UserRole) a
+    // záznam se odebírá spolu s položkou, takže asynchronně doručená miniatura
+    // nemůže sáhnout na smazanou. Ne QPersistentModelIndex: jeden na položku
+    // stál při smazání řádku desítky ms (50 000 položek).
+    QHash<QString, QListWidgetItem *> m_pathToItem;
+    // nullptr = neexistuje / už smazaná.
     QListWidgetItem *itemForPath(const QString &path) const;
 };
 

@@ -112,15 +112,17 @@ void ThumbnailWorker::run()
             // Jeden vadný soubor (např. std::bad_alloc u obřího rastru) nesmí
             // shodit celé vlákno z fondu — výjimka z QRunnable::run() nemá kdo
             // zachytit a skončila by v std::terminate. Miniatura se přeskočí.
-            QImage thumbnail;
+            std::optional<QImage> thumbnail;
             try {
                 thumbnail = loadThumbnail(path);
             } catch (...) {
                 diag::log(QStringLiteral("miniatura: VÝJIMKA při generování %1").arg(QFileInfo(path).fileName()));
                 thumbnail = QImage();
             }
-            if (m_onThumbnail) {
-                m_onThumbnail(path, thumbnail);
+            if (!thumbnail) {
+                m_onPostponed(path);
+            } else if (m_onThumbnail) {
+                m_onThumbnail(path, *thumbnail);
             }
         }
 
@@ -186,7 +188,7 @@ QString ThumbnailWorker::cacheFilePath(const QString &path) const
          + hash + QStringLiteral(".thumb");
 }
 
-QImage ThumbnailWorker::loadThumbnail(const QString &path) const
+std::optional<QImage> ThumbnailWorker::loadThumbnail(const QString &path) const
 {
     QString cacheFile;
     if (m_diskCacheEnabled && !m_diskCacheDir.isEmpty()) {
@@ -208,8 +210,12 @@ QImage ThumbnailWorker::loadThumbnail(const QString &path) const
 
     QElapsedTimer generateTimer;
     generateTimer.start();
-    const QImage thumbnail = generateThumbnail(path);
+    const std::optional<QImage> generated = generateThumbnail(path);
     diag::thumb().generateNs += generateTimer.nsecsElapsed();
+    if (!generated) {
+        return std::nullopt;
+    }
+    const QImage &thumbnail = *generated;
     if (thumbnail.isNull()) {
         ++diag::thumb().failed;
     } else {
@@ -236,7 +242,7 @@ bool ThumbnailWorker::warmOne(const QString &path) const
     }
     QElapsedTimer generateTimer;
     generateTimer.start();
-    const QImage thumbnail = generateThumbnail(path);
+    const QImage thumbnail = generateThumbnail(path).value_or(QImage());
     diag::thumb().generateNs += generateTimer.nsecsElapsed();
     if (thumbnail.isNull()) {
         ++diag::thumb().failed;
@@ -315,9 +321,50 @@ QImage textThumbnail(const QString &path, const QString &suffix)
     return page;
 }
 
+// Od kolika bajtů po dekódování je obrázek „velký“ (asi 16 Mpx).
+constexpr qint64 kLargeDecodeBytes = 64 * 1024 * 1024;
+// Déle se na velký obrázek nečeká: čtení zaseknuté na mrtvém síťovém disku by
+// jinak zastavilo i velké obrázky odjinud.
+constexpr int kLargeSlotTimeoutMs = 5000;
+
+// Dekodéry, které neumí zmenšené dekódování (PNG, HEIC, TIFF…), drží v paměti
+// celý obrázek.
+bool needsLargeDecode(const QImageReader &reader, const QSize &fullSize)
+{
+    if (!fullSize.isValid() || reader.supportsOption(QImageIOHandler::ScaledSize)) {
+        return false;
+    }
+    const QImage::Format format = reader.imageFormat();
+    const int bits = format == QImage::Format_Invalid ? 32 : QImage::toPixelFormat(format).bitsPerPixel();
+    return static_cast<qint64>(fullSize.width()) * fullSize.height() * bits / 8 > kLargeDecodeBytes;
+}
+
+// Společné pro popředí i zahřívání cache.
+QSemaphore &largeDecodeSlot()
+{
+    static QSemaphore slot(1);
+    return slot;
+}
+
 } // namespace
 
-QImage ThumbnailWorker::generateThumbnail(const QString &path) const
+bool ThumbnailWorker::waitForLargeSlot(QSemaphoreReleaser &slot) const
+{
+    constexpr int kStepMs = 25;
+    for (int waited = 0; waited < kLargeSlotTimeoutMs && !m_control->cancelled.load();) {
+        if (m_control->paused.load()) {
+            QThread::msleep(kStepMs);   // zahřívání ustupuje popředí
+        } else if (largeDecodeSlot().tryAcquire(1, kStepMs)) {
+            slot = QSemaphoreReleaser(largeDecodeSlot());
+            return true;
+        } else {
+            waited += kStepMs;
+        }
+    }
+    return !m_control->cancelled.load();
+}
+
+std::optional<QImage> ThumbnailWorker::generateThumbnail(const QString &path) const
 {
     const QString suffix = "." + QFileInfo(path).suffix();
 
@@ -335,7 +382,7 @@ QImage ThumbnailWorker::generateThumbnail(const QString &path) const
         QPdfDocument doc;
         doc.load(path);
         if (doc.pageCount() <= 0) {
-            return {};
+            return QImage();
         }
         const QSizeF pageSize = doc.pagePointSize(0);
         QSize renderSize(ThumbnailSize, ThumbnailSize);
@@ -346,7 +393,7 @@ QImage ThumbnailWorker::generateThumbnail(const QString &path) const
         }
         const QImage rendered = doc.render(0, renderSize);
         if (rendered.isNull()) {
-            return {};
+            return QImage();
         }
         QImage white(rendered.size(), QImage::Format_RGB32);
         white.fill(Qt::white);
@@ -385,9 +432,19 @@ QImage ThumbnailWorker::generateThumbnail(const QString &path) const
             fullSize.scaled(ThumbnailSize, ThumbnailSize, Qt::KeepAspectRatio));
     }
 
+    QSemaphoreReleaser largeSlot;
+    if (needsLargeDecode(reader, fullSize)) {
+        if (m_onPostponed) {
+            return std::nullopt;
+        }
+        if (!waitForLargeSlot(largeSlot)) {
+            return QImage();
+        }
+    }
+
     QImage image = reader.read();
     if (image.isNull()) {
-        return {};
+        return QImage();
     }
 
     if (image.width() > ThumbnailSize || image.height() > ThumbnailSize) {
