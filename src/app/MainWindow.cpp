@@ -94,19 +94,18 @@ QString uiLayoutToString(pictureviewer::MainWindow::UiLayout layout)
     return QStringLiteral("classic");
 }
 
-pictureviewer::MainWindow::UiLayout uiLayoutFromString(const QString &name)
+} // anonymous namespace
+
+namespace pictureviewer {
+
+MainWindow::UiLayout MainWindow::uiLayoutFromString(const QString &name)
 {
-    using UiLayout = pictureviewer::MainWindow::UiLayout;
     if (name == QLatin1String("filmstrip")) return UiLayout::Filmstrip;
     if (name == QLatin1String("immersive")) return UiLayout::Immersive;
     if (name == QLatin1String("gallery"))   return UiLayout::Gallery;
     if (name == QLatin1String("pro"))       return UiLayout::Pro;
     return UiLayout::Classic;
 }
-
-} // anonymous namespace
-
-namespace pictureviewer {
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)

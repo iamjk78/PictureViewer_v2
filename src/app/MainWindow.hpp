@@ -127,6 +127,7 @@ private slots:
     void onScanComplete(int generation, const QStringList &paths);
     void onScanError(int generation, const QString &error);
     void onScanFinished(int generation);
+    void onSubfoldersFound(int generation, const QStringList &names);
     void showPreviousImage();
     void showNextImage();
     void toggleSlideshow();
@@ -168,6 +169,7 @@ private:
     void hideScanProgress();
     void reloadCurrentFolder();   // znovu naskenovat (po změně řazení), zachovat obrázek
     void applyUiLayout(UiLayout layout);
+    static UiLayout uiLayoutFromString(const QString &name);
     void displayPathEarly(const QString &path);   // zobrazení souboru před koncem skenu
     void prefetchNeighbors();
     void enterGalleryGrid();
@@ -367,8 +369,15 @@ private:
     QString m_cachedSiblingsParent;
     QStringList m_cachedParentSubfolderNames;
 
+    // Podsložky z posledního výpisu skenu — ▼ si otevřenou složku nečte sám.
+    void refreshFolderNavDownButton();
+    QStringList m_subfolderNames;
+    QString m_subfolderNamesFolder;
+    int m_subfolderNamesGeneration = -1;
+    bool m_folderNavDownPending = false;   // ▼ čeká na výpis běžícího skenu
+
     // ── Postupné načítání složky ─────────────────────────────────────────
-    // Řazení podle jména se čte po dávkách (viz FolderScanWorker::scanProgress).
+    // Soubory přicházejí po dávkách (viz FolderScanWorker::scanProgress).
     bool m_scanStreamed = false;        // ukázala se už aspoň jedna dávka
     QString m_scanAutoShownPath;          // soubor zobrazený automaticky z první (neseřazené) dávky
     bool m_scanRequestedLocated = false;  // požadovaný soubor už je napojený na seznam

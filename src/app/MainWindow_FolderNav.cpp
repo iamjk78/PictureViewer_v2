@@ -140,10 +140,36 @@ void MainWindow::refreshFolderNavData()
         FolderNavigator::siblingsFromParentListing(m_currentFolder, parentNames);
     m_cachedSiblingsParent.clear();
 
-    const FolderNavResult down = FolderNavigator::firstSubfolder(m_currentFolder);
     updateFolderNavButton(m_folderNavLeftButton,  QStringLiteral("◀"), sib.before, false);
     updateFolderNavButton(m_folderNavRightButton, QStringLiteral("▶"), sib.after, false);
-    updateFolderNavButton(m_folderNavDownButton,  QStringLiteral("▼"), down, false);
+    refreshFolderNavDownButton();
+}
+
+void MainWindow::refreshFolderNavDownButton()
+{
+    // Běžící sken teprve podsložky přinese (onSubfoldersFound).
+    m_folderNavDownPending = m_scanRunning && m_subfolderNamesGeneration != m_scanGeneration;
+    if (m_folderNavDownPending) {
+        updateFolderNavButton(m_folderNavDownButton, QStringLiteral("▼"), {}, true);
+        return;
+    }
+    // Po zrušeném nebo neúspěšném skenu výpis téhle složky není — přečíst ho.
+    const FolderNavResult down = m_subfolderNamesFolder == m_currentFolder
+        ? FolderNavigator::firstSubfolderFromListing(m_currentFolder, m_subfolderNames)
+        : FolderNavigator::firstSubfolder(m_currentFolder);
+    updateFolderNavButton(m_folderNavDownButton, QStringLiteral("▼"), down, false);
+}
+
+void MainWindow::onSubfoldersFound(int generation, const QStringList &names)
+{
+    if (m_shuttingDown || generation != m_scanGeneration) {
+        return;
+    }
+    m_subfolderNames = names;
+    m_subfolderNamesFolder = m_currentFolder;
+    m_subfolderNamesGeneration = generation;
+    // I pro právě skrytou lištu (celá obrazovka): po návratu se znovu neobnovuje.
+    refreshFolderNavDownButton();
 }
 
 void MainWindow::onFolderNavClicked(FolderNavDirection direction)
@@ -183,6 +209,7 @@ void MainWindow::onFolderNavClicked(FolderNavDirection direction)
 
     if (!fresh.available) {
         m_statusLabel->setText(tr("Tímto směrem už žádná složka není — aktualizuji seznam."));
+        m_subfolderNamesFolder.clear();   // výpis ze skenu je zjevně zastaralý
         refreshFolderNavData();
         return;
     }
