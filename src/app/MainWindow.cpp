@@ -318,7 +318,7 @@ MainWindow::MainWindow(QWidget *parent)
 
     startStartupCleanups();
 
-    connect(m_thumbnailPanel, &ThumbnailPanel::imageSelected, this, &MainWindow::showImage);
+    connect(m_thumbnailPanel, &ThumbnailPanel::imageSelected, this, &MainWindow::navigateTo);
     connect(m_slideshowController, &SlideshowController::nextImageRequested, this, &MainWindow::showNextImage);
     setupDock();
     setupToolbar();
@@ -714,11 +714,11 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
         event->accept();
         return;
     case Qt::Key_Up:
-        showImage(0);
+        navigateTo(0);
         event->accept();
         return;
     case Qt::Key_Down:
-        showImage(m_imagePaths.size() - 1);
+        navigateTo(m_imagePaths.size() - 1);
         event->accept();
         return;
     case Qt::Key_PageDown:
@@ -908,6 +908,11 @@ void MainWindow::onMoveCompanionToggled(bool checked)
 
 void MainWindow::onEnablePdfProcessingToggled(bool checked)
 {
+    if (!m_currentFolder.isEmpty() && !confirmDiscardEdits()) {
+        QSignalBlocker blocker(m_enablePdfProcessingAction);
+        m_enablePdfProcessingAction->setChecked(!checked);
+        return;
+    }
     m_settingsManager->setEnablePdfProcessing(checked);
 
     if (!m_currentFolder.isEmpty()) {
@@ -917,6 +922,11 @@ void MainWindow::onEnablePdfProcessingToggled(bool checked)
 
 void MainWindow::onEnableImagesToggled(bool checked)
 {
+    if (!m_currentFolder.isEmpty() && !confirmDiscardEdits()) {
+        QSignalBlocker blocker(m_enableImagesAction);
+        m_enableImagesAction->setChecked(!checked);
+        return;
+    }
     m_settingsManager->setEnableImages(checked);
 
     if (!m_currentFolder.isEmpty()) {
@@ -926,6 +936,11 @@ void MainWindow::onEnableImagesToggled(bool checked)
 
 void MainWindow::onEnableVideosToggled(bool checked)
 {
+    if (!m_currentFolder.isEmpty() && !confirmDiscardEdits()) {
+        QSignalBlocker blocker(m_enableVideosAction);
+        m_enableVideosAction->setChecked(!checked);
+        return;
+    }
     m_settingsManager->setEnableVideos(checked);
 
     if (!m_currentFolder.isEmpty()) {
@@ -1071,7 +1086,7 @@ void MainWindow::showPreviousImage()
     }
 
     const int nextIndex = (m_currentIndex - 1 + m_imagePaths.size()) % m_imagePaths.size();
-    showImage(nextIndex);
+    navigateTo(nextIndex);
 }
 
 void MainWindow::showNextImage()
@@ -1081,13 +1096,16 @@ void MainWindow::showNextImage()
     }
 
     const int nextIndex = (m_currentIndex + 1) % m_imagePaths.size();
-    showImage(nextIndex);
+    navigateTo(nextIndex);
 }
 
 void MainWindow::toggleSlideshow()
 {
     // Klávesa S sem míří i při zakázaném tlačítku (není co promítat).
     if (!m_slideshowController->isRunning() && !m_toggleSlideshowAction->isEnabled()) {
+        return;
+    }
+    if (!m_slideshowController->isRunning() && !revertEdits()) {
         return;
     }
     m_slideshowController->toggle();
@@ -1344,11 +1362,10 @@ void MainWindow::setupMenu(const QList<QAction *> &panelToggles)
 
     // ── Úpravy ────────────────────────────────────────────────────────────────
     QMenu *editMenu = menuBar()->addMenu(tr("Ú&pravy"));
-    // Na liště Přesun zůstane jen šipka (iconText), v nabídce je popisek.
-    m_moveUndoAction->setText(tr("Vrátit poslední přesun"));
-    m_moveUndoAction->setIconText(QStringLiteral("↩"));
-    m_moveUndoAction->setShortcut(QKeySequence::Undo);
-    editMenu->addAction(m_moveUndoAction);
+    m_undoAction = editMenu->addAction(tr("Vrátit poslední přesun (i do Delete)"), this,
+                                       &MainWindow::onUndoLast);
+    m_undoAction->setShortcut(QKeySequence::Undo);
+    updateUndoActionState();
     editMenu->addSeparator();
     editMenu->addActions({m_rotateLeftAction, m_rotateRightAction, m_cropAction});
     editMenu->addSeparator();
@@ -1413,7 +1430,7 @@ void MainWindow::setupMenu(const QList<QAction *> &panelToggles)
     });
 
     // Zkratky musí platit i se skrytou lištou a nabídkou (celá obrazovka).
-    addActions({m_saveAction, m_saveAsAction, m_moveUndoAction, selectAllAction,
+    addActions({m_saveAction, m_saveAsAction, m_undoAction, selectAllAction,
                 m_resetZoomAction, zoomInAction, zoomOutAction});
 
     // ── Profily ──────────────────────────────────────────────────────────────
@@ -1515,7 +1532,12 @@ void MainWindow::setupMenu(const QList<QAction *> &panelToggles)
         action->setData(id);
         action->setCheckable(true);
         action->setChecked(m_settingsManager->documentTypeEnabled(id));
-        connect(action, &QAction::toggled, this, [this, id](bool checked) {
+        connect(action, &QAction::toggled, this, [this, id, action](bool checked) {
+            if (!m_currentFolder.isEmpty() && !confirmDiscardEdits()) {
+                QSignalBlocker blocker(action);
+                action->setChecked(!checked);
+                return;
+            }
             m_settingsManager->setDocumentTypeEnabled(id, checked);
             if (!m_currentFolder.isEmpty()) {
                 loadFolder(m_currentFolder);

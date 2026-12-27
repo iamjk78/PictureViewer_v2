@@ -31,8 +31,6 @@ signals:
 private:
     QTimer *m_timer;
     int m_intervalMs;
-    // Chrání m_intervalMs a sekvenci check-then-act v toggle()/setInterval().
-    // mutable, protože ji zamykají i const gettery (isRunning/intervalMs).
 };
 
 } // namespace pictureviewer

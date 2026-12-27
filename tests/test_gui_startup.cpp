@@ -1679,7 +1679,7 @@ private slots:
         panel->item(1)->setSelected(true);
         QTest::keyClick(&window, Qt::Key_D);
         QTest::qWait(400);
-        QVERIFY(statusMentions(window, "Přesunuto do Delete 2"));
+        QVERIFY(statusMentions(window, "Přesunuty do Delete 2"));
         window.close();
     }
 
@@ -1835,7 +1835,7 @@ private slots:
         });
         clickDialogButtonSoon(QStringLiteral("Stejné umístění jako originál"), 700);
         saveAs->trigger();
-        const QImage saved(dir.filePath("a.jpg"));
+        const QImage saved(dir.filePath("a (2).png"));
         QVERIFY(!saved.isNull());
         QVERIFY(saved.pixelColor(5, 5).blue() > 200);
         window.close();

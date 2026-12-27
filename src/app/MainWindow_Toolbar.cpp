@@ -844,6 +844,9 @@ void MainWindow::onPdfScreenshot()
 
 void MainWindow::onScreenshotCapture()
 {
+    if (!askDiscardEdits()) {
+        return;   // jen dotaz: snímek jde ještě zrušit a úpravy pak zůstanou
+    }
     // Snímky jsou dočasné (pro trvalé uložení slouží Uložit jako) — uklidit ty
     // starší, jinak by se v temp složce hromadily donekonečna.
     pruneOldScreenshots();
@@ -901,6 +904,10 @@ void MainWindow::onPlayVideo()
 
     if (isCloudOnly(videoPath)) {
         m_statusLabel->setText(tr("Video je jen v cloudu — nejdřív ho stáhněte."));
+        return;
+    }
+
+    if (!revertEdits()) {
         return;
     }
 
