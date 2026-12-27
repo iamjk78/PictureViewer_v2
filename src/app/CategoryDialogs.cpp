@@ -35,6 +35,7 @@ void NewCategoryDialog::setupUI()
     // Jméno kategorie
     mainLayout->addWidget(new QLabel(tr("Jméno štítku:")));
     m_nameEdit = new QLineEdit();
+    m_nameEdit->setAccessibleName(tr("Jméno štítku"));
     m_nameEdit->setPlaceholderText(tr("Např. Dovolená"));
     mainLayout->addWidget(m_nameEdit);
 
@@ -50,6 +51,9 @@ void NewCategoryDialog::setupUI()
     for (int i = 0; i < 20; ++i) {
         QPushButton *btn = new QPushButton();
         btn->setFixedSize(40, 40);
+        // Vzor barvy nic nepotvrzuje: Enter má patřit výchozímu tlačítku dialogu, ne vzoru.
+        btn->setAutoDefault(false);
+        btn->setAccessibleName(tr("Barva %1").arg(i + 1));
         btn->setStyleSheet(
             QString("background-color: %1; border: 2px solid #ccc; border-radius: 4px;")
                 .arg(kPredefinedColors[i])
@@ -80,6 +84,7 @@ void NewCategoryDialog::setupUI()
     // Tlačítka OK/Cancel
     QHBoxLayout *buttonLayout = new QHBoxLayout();
     QPushButton *okBtn = new QPushButton(tr("OK"));
+    okBtn->setDefault(true);
     QPushButton *cancelBtn = new QPushButton(tr("Zrušit"));
 
     connect(okBtn, &QPushButton::clicked, this, [this] {

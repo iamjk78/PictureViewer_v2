@@ -2,6 +2,7 @@
 
 #include <QDialog>
 
+class QEvent;
 class QTextBrowser;
 
 namespace pictureviewer {
@@ -26,8 +27,14 @@ public:
     static void showShortcuts(QWidget *parent);
     static void showWhatsNew(QWidget *parent);
 
+protected:
+    void changeEvent(QEvent *event) override;
+
 private:
-    QTextBrowser *m_browser;
+    void applyContent();
+
+    QTextBrowser *m_browser = nullptr;
+    QString m_html;
 };
 
 } // namespace pictureviewer

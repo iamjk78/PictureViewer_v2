@@ -36,6 +36,7 @@ void NewMoveButtonDialog::setupUI()
 
     mainLayout->addWidget(new QLabel(tr("Název tlačítka:")));
     m_nameEdit = new QLineEdit();
+    m_nameEdit->setAccessibleName(tr("Název tlačítka"));
     m_nameEdit->setPlaceholderText(tr("Např. Krajina"));
     mainLayout->addWidget(m_nameEdit);
 
@@ -43,6 +44,7 @@ void NewMoveButtonDialog::setupUI()
 
     mainLayout->addWidget(new QLabel(tr("Cílová složka:")));
     m_folderButton = new QPushButton(tr("Vybrat složku…"));
+    m_folderButton->setAutoDefault(false);   // Enter má potvrdit dialog, ne otevřít výběr složky
     connect(m_folderButton, &QPushButton::clicked, this, &NewMoveButtonDialog::pickFolder);
     mainLayout->addWidget(m_folderButton);
 
@@ -57,6 +59,9 @@ void NewMoveButtonDialog::setupUI()
     for (int i = 0; i < 20; ++i) {
         QPushButton *btn = new QPushButton();
         btn->setFixedSize(40, 40);
+        // Vzor barvy nic nepotvrzuje: Enter má patřit výchozímu tlačítku dialogu, ne vzoru.
+        btn->setAutoDefault(false);
+        btn->setAccessibleName(tr("Barva %1").arg(i + 1));
         btn->setStyleSheet(
             QString("background-color: %1; border: 2px solid #ccc; border-radius: 4px;")
                 .arg(kPredefinedColors[i])
@@ -83,6 +88,7 @@ void NewMoveButtonDialog::setupUI()
 
     QHBoxLayout *buttonLayout = new QHBoxLayout();
     QPushButton *okBtn = new QPushButton(tr("OK"));
+    okBtn->setDefault(true);
     QPushButton *cancelBtn = new QPushButton(tr("Zrušit"));
 
     connect(okBtn, &QPushButton::clicked, this, [this] {

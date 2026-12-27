@@ -44,6 +44,7 @@ ResizeDialog::ResizeDialog(const QSize &originalSize, const QString &currentSuff
     m_percentSlider = new QSlider(Qt::Horizontal, this);
     m_percentSlider->setRange(1, kMaxPercent);
     m_percentSlider->setValue(100);
+    m_percentSlider->setAccessibleName(tr("Velikost v procentech"));
     m_percentLabel = new QLabel(this);
     m_percentLabel->setMinimumWidth(48);
     m_percentLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -59,6 +60,8 @@ ResizeDialog::ResizeDialog(const QSize &originalSize, const QString &currentSuff
         spin->setSuffix(tr(" px"));
         spin->setKeyboardTracking(false);   // přepočet až po dopsání, ne po každé číslici
     }
+    m_widthSpin->setAccessibleName(tr("Šířka"));
+    m_heightSpin->setAccessibleName(tr("Výška"));
     dimRow->addWidget(new QLabel(tr("Šířka:"), this));
     dimRow->addWidget(m_widthSpin);
     dimRow->addSpacing(12);
@@ -79,6 +82,7 @@ ResizeDialog::ResizeDialog(const QSize &originalSize, const QString &currentSuff
     layout->addSpacing(6);
     layout->addWidget(new QLabel(tr("Formát:"), this));
     m_formatCombo = new QComboBox(this);
+    m_formatCombo->setAccessibleName(tr("Formát"));
     if (!m_currentSuffix.isEmpty()) {
         m_formatCombo->addItem(tr("Beze změny (.%1)").arg(m_currentSuffix), QString());
     }
@@ -96,6 +100,7 @@ ResizeDialog::ResizeDialog(const QSize &originalSize, const QString &currentSuff
     m_qualitySlider = new QSlider(Qt::Horizontal, m_qualityRow);
     m_qualitySlider->setRange(10, 100);
     m_qualitySlider->setValue(92);
+    m_qualitySlider->setAccessibleName(tr("Kvalita"));
     m_qualityLabel = new QLabel(m_qualityRow);
     m_qualityLabel->setMinimumWidth(36);
     m_qualityLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);

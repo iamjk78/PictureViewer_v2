@@ -2,33 +2,43 @@
 
 #include <QCoreApplication>
 #include <QDialogButtonBox>
+#include <QScrollBar>
 #include <QTextBrowser>
 #include <QVBoxLayout>
 
 namespace pictureviewer {
 
 // ── Sdílený CSS styl pro všechny dialogy ─────────────────────────────────────
-static const QString s_htmlStyle =
-    "<style>"
-    "body { font-family: -apple-system, 'Segoe UI', sans-serif; font-size: 13px;"
-    "       color: #222; margin: 12px; }"
-    "h2   { color: #1a5fa8; margin-bottom: 4px; }"
-    "h3   { color: #444; margin-top: 14px; margin-bottom: 4px; }"
-    "table{ border-collapse: collapse; width: 100%; }"
-    "th   { background-color: #e8eef5; text-align: left; padding: 6px 10px;"
-    "       font-weight: bold; }"
-    "td   { padding: 5px 10px; border-bottom: 1px solid #ddd; }"
-    "tr:last-child td { border-bottom: none; }"
-    "ul   { margin: 4px 0; padding-left: 20px; }"
-    "li   { margin-bottom: 4px; }"
-    "kbd  { background: #f0f0f0; border: 1px solid #bbb; border-radius: 3px;"
-    "       padding: 1px 5px; font-family: monospace; font-size: 12px; }"
-    "p.note { color: #666; font-size: 12px; margin-top: 10px; }"
-    "</style>";
+// Barvy jdou z palety, ne napevno: tmavý režim by jinak dal tmavý text na tmavém pozadí.
+static QString htmlStyle(const QPalette &pal)
+{
+    return QStringLiteral(
+        "<style>"
+        "body { font-family: -apple-system, 'Segoe UI', sans-serif; font-size: 13px;"
+        "       color: %1; margin: 12px; }"
+        "h2   { color: %2; margin-bottom: 4px; }"
+        "h3   { color: %1; margin-top: 14px; margin-bottom: 4px; }"
+        "table{ border-collapse: collapse; width: 100%; }"
+        "th   { background-color: %3; text-align: left; padding: 6px 10px;"
+        "       font-weight: bold; }"
+        "td   { padding: 5px 10px; border-bottom: 1px solid %4; }"
+        "tr:last-child td { border-bottom: none; }"
+        "ul   { margin: 4px 0; padding-left: 20px; }"
+        "li   { margin-bottom: 4px; }"
+        "kbd  { background: %3; border: 1px solid %4; border-radius: 3px;"
+        "       padding: 1px 5px; font-family: monospace; font-size: 12px; }"
+        "p.note { color: %1; font-size: 12px; margin-top: 10px; }"
+        "</style>"
+    ).arg(pal.color(QPalette::Text).name(),
+          pal.color(QPalette::Link).name(),
+          pal.color(QPalette::AlternateBase).name(),
+          pal.color(QPalette::Mid).name());
+}
 
 // ── Konstruktor ───────────────────────────────────────────────────────────────
 HelpDialog::HelpDialog(const QString &title, const QString &html, QWidget *parent)
     : QDialog(parent)
+    , m_html(html)
 {
     setWindowTitle(title);
     setMinimumSize(540, 420);
@@ -36,7 +46,7 @@ HelpDialog::HelpDialog(const QString &title, const QString &html, QWidget *paren
 
     m_browser = new QTextBrowser(this);
     m_browser->setOpenExternalLinks(true);
-    m_browser->setHtml(s_htmlStyle + html);
+    applyContent();
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -47,6 +57,22 @@ HelpDialog::HelpDialog(const QString &title, const QString &html, QWidget *paren
     layout->addWidget(m_browser);
     layout->addWidget(buttons);
     setLayout(layout);
+}
+
+// setHtml() vrací posuv na začátek, proto se při změně palety vrací zpět.
+void HelpDialog::applyContent()
+{
+    const int scroll = m_browser->verticalScrollBar()->value();
+    m_browser->setHtml(htmlStyle(palette()) + m_html);
+    m_browser->verticalScrollBar()->setValue(scroll);
+}
+
+void HelpDialog::changeEvent(QEvent *event)
+{
+    QDialog::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange && m_browser) {
+        applyContent();
+    }
 }
 
 // ── O programu ────────────────────────────────────────────────────────────────
@@ -203,7 +229,12 @@ void HelpDialog::showAbout(QWidget *parent)
         "<h3>Technologie</h3>"
         "<p>Napsáno v C++20 s frameworkem Qt&nbsp;6. "
         "Postaveno na macOS a Windows (GitHub Actions).</p>"
-        "<p style='margin-top:16px; color:#888; font-size:12px;'>"
+        "<h3>Licence</h3>"
+        "<p>Aplikace je pod licencí MIT. Používá Qt (LGPLv3), FFmpeg (LGPL 2.1+)"
+        " a PDFium; plné texty licencí jsou ve složce <kbd>licenses</kbd> u aplikace"
+        " (macOS: PictureViewer.app/Contents/Resources/licenses, Windows: složka"
+        " licenses v místě instalace).</p>"
+        "<p class='note'>"
         "© 2025–2026 Jiří Krejčí</p>"
     ).arg(version);
 
