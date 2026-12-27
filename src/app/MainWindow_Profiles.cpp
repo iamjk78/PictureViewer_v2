@@ -10,6 +10,7 @@
 #include "app/CategoryManager.hpp"
 #include "app/ImageView.hpp"
 #include "app/SettingsManager.hpp"
+#include "app/ThumbnailCacheManager.hpp"
 #include "app/ThumbnailPanel.hpp"
 #include "core/DiagLog.hpp"
 #include "app/VideoPlayer.hpp"
@@ -172,6 +173,7 @@ void MainWindow::switchProfile(const QString &profileName)
     setScanRunning(false);
     m_scanStreamed = false;
     m_scanStreamedCount = 0;
+    m_heldScanPaths.clear();
 
     // Zastavit případné přehrávání videa — starý profil končí a VideoPlayer
     // nesmí zůstat aktivním widgetem nad daty nového profilu.
@@ -453,9 +455,8 @@ void MainWindow::manageProfiles()
         if (m_profileManager->deleteProfile(name)) {
             // Složku může sdílet profil lišící se jen velikostí písmen.
             const bool shared = m_profileManager->profiles().contains(name, Qt::CaseInsensitive);
-            if (!shared && !QFileInfo(cacheDir).isSymLink()
-                && cacheDir.endsWith(QStringLiteral("/PictureViewerThumbs/") + name)) {
-                QDir(cacheDir).removeRecursively();
+            if (!shared && cacheDir.endsWith(QStringLiteral("/PictureViewerThumbs/") + name)) {
+                ThumbnailCacheManager::clearAsync(cacheDir);
             }
             fillList();
             refreshProfileMenu();

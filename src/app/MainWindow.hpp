@@ -144,7 +144,7 @@ private slots:
     void onEnableVideosToggled(bool checked);
     void onRotateLeft();
     void onRotateRight();
-    void onScanProgress(int generation, const QStringList &batch);
+    void onScanProgress(int generation, const QStringList &newPaths);
     void onScanComplete(int generation, const QStringList &paths);
     void onScanError(int generation, const QString &error);
     void onScanFinished(int generation);
@@ -187,6 +187,14 @@ private:
     // Přeruší načítání složky (Esc / tlačítko Zrušit). Už načtené soubory
     // zůstanou zobrazené; seznam je pak neúplný a nesetříděný (F5 načte znovu).
     void cancelScan();
+    // Společný úklid skenu, který neskončil výpisem.
+    void resetScan();
+    // Přerušený sken, jehož část už je v seznamu.
+    void endPartialScan();
+    // Sken, který ještě nic neukázal: návrat k seznamu a souboru před ním.
+    void abandonScan(const QString &status);
+    // Neuložené úpravy patří souboru, který v novém seznamu nebude.
+    bool scanWouldDropEdits(const QStringList &listed) const;
     void hideScanProgress();
     void reloadCurrentFolder();   // znovu naskenovat (po změně řazení), zachovat obrázek
     void applyUiLayout(UiLayout layout);
@@ -214,7 +222,8 @@ private:
     // Přechod na soubor na přání uživatele: zeptá se na neuložené úpravy.
     void navigateTo(int index);
     // Zobrazení z výpisu složky: snímek obrazovky a úpravy souboru editedPath zůstanou.
-    void showScannedImage(int index, const QString &editedPath);
+    // Zachová i výběr více náhledů (selection, jinak ten současný).
+    void showScannedImage(int index, const QString &editedPath, const QStringList &selection = {});
     void updateStatus(const QString &path);
     void onImageChangedOnDisk(const QString &path);
     // Nastaví m_scanRunning a dá vědět částem, které soupeří o síť (prefetch, zahřívání).
@@ -289,6 +298,7 @@ private:
     // ── Aktualizace ─────────────────────────────────────────────────────────
     void setupUpdateChecker();
     void scheduleStartupUpdateCheck();
+    void onInstallerReady();
     void onUpdateAvailable(const QString &version, const QString &notes,
                            const QUrl &releasePageUrl, const QUrl &installerUrl,
                            const QUrl &checksumsUrl, const QString &installerName,
@@ -352,8 +362,10 @@ private:
     bool performSingleMove(const QString &filePath, const QString &targetPath, MoveGroup &group);
     void onUndoMove();
     void updateMoveUndoButtonState();
-    // Nabídka Úpravy a Ctrl/⌘Z: vrátí poslední akci, ať to byl přesun, nebo Delete.
+    // Nabídka Úpravy a Ctrl/⌘Z: vrátí neuložené úpravy obrázku, jinak poslední
+    // akci, ať to byl přesun, nebo Delete.
     void onUndoLast();
+    bool undoRevertsEdits() const;
     void updateUndoActionState();
     QAction *m_undoAction = nullptr;
     int m_lastUndoSequence = 0;
@@ -431,7 +443,9 @@ private:
 
     // ── Postupné načítání složky ─────────────────────────────────────────
     // Soubory přicházejí po dávkách (viz FolderScanWorker::scanProgress).
-    bool m_scanStreamed = false;        // ukázala se už aspoň jedna dávka
+    bool m_scanStreamed = false;        // v seznamu už je aspoň jedna dávka nové složky
+    QStringList m_heldScanPaths;        // dávky, které čekají kvůli neuloženým úpravám
+    bool m_listIncomplete = false;      // sken seznamu byl přerušen
     QString m_scanAutoShownPath;          // soubor zobrazený automaticky z první (neseřazené) dávky
     bool m_scanRequestedLocated = false;  // požadovaný soubor už je napojený na seznam
     int m_scanStreamedCount = 0;        // kolik souborů zatím přišlo
@@ -529,6 +543,9 @@ private:
     // souborů rostl donekonečna. Nejstarší záznamy se zahazují.
     static constexpr int kMaxUndoHistory = 200;
     void appendToHistory(QList<MoveGroup> &history, MoveGroup group);
+    // Zahodí záznamy o souborech, které na místě přesunu už nejsou — „Vrátit“ by
+    // jinak přesunulo jiný soubor, který jejich název mezitím dostal.
+    void forgetUndoTargets(const std::function<bool(const QString &)> &gone);
     QToolBar *m_pdfToolbar = nullptr;          // Toolbar pro PDF — viditelný jen při PDF
     QDockWidget *m_metadataDock = nullptr;
     MetadataPanel *m_metadataPanel = nullptr;
@@ -628,6 +645,8 @@ private:
     // true (a hlášení) = pod videem z klávesy G nebo nad snímkem není soubor,
     // se kterým by šlo pracovat.
     bool refuseWithoutFile();
+    // true (a hlášení) = v okně je ještě obsah předchozí složky, ne té aktuální.
+    bool refuseUnseenFolder();
     // Soubory miniatur v cache; zjistit PŘED smazáním nebo přepsáním souboru.
     QStringList cachedThumbnails(const QString &path) const;
 

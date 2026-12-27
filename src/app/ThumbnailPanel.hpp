@@ -58,6 +58,9 @@ public:
 
     // Indexy aktuálně vybraných položek (Ctrl/Shift+klik), setříděné vzestupně.
     QList<int> selectedIndices() const;
+    // Totéž jako cesty — přenos výběru do znovu sestaveného seznamu.
+    QStringList selectedPaths() const;
+    void setSelectedPaths(const QStringList &paths);
 
     // Generace aktuálně zobrazeného seznamu (bump při každém loadImages()).
     // VideoThumbnailWorker si ji předá při enqueue() a posílá zpátky s každým

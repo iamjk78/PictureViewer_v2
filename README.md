@@ -53,7 +53,8 @@ A fast, no-nonsense image, video and document viewer written in C++20 / Qt6 for 
   capture is offered as PNG with a name based on the capture time, and a name clash
   offers overwrite or rename. Saved images carry no EXIF data. The app asks before
   discarding unsaved edits
-- **Undo** — `Ctrl+Z` / `⌘Z` takes back the latest moves one by one, whether they
+- **Undo** — `Ctrl+Z` / `⌘Z` discards unsaved edits of the shown image; without any,
+  it takes back the latest moves one by one, whether they
   went to a custom folder or to the Delete folder; the restore button brings back
   files from the Delete folder
 - **Menus** — every action is also in the menus; whatever does not fit on a toolbar
@@ -231,7 +232,7 @@ C:\Qt\6.12.1\msvc2022_64\bin\windeployqt.exe --release --no-translations build\R
 | `F` | Fullscreen |
 | `D` / `Delete` (also `⌫` on Mac) | Delete or move to the Delete folder (if enabled) |
 | `Ctrl+S` / `Ctrl+Shift+S` (`⌘S` / `⌘⇧S`) | Save / Save as |
-| `Ctrl+Z` (`⌘Z`) | Undo the last move |
+| `Ctrl+Z` (`⌘Z`) | Discard unsaved image edits, otherwise undo the last move |
 | `Ctrl+A` (`⌘A`) | Select all thumbnails |
 | `R` | Rename file |
 | `F5` | Reload folder |

@@ -308,11 +308,13 @@ MainWindow::MainWindow(QWidget *parent)
     // Dokud se načítá prohlížený obrázek, zahřívání cache miniatur stojí.
     connect(m_imageLoader, &ImageLoader::busyChanged, m_thumbnailPanel, &ThumbnailPanel::setViewerBusy);
     connect(m_imageView, &ImageView::contextMenuRequested, this, &MainWindow::showImageContextMenu);
-    connect(m_thumbnailPanel, &QListWidget::currentRowChanged, this, [this] {
+    const auto updateGridTarget = [this] {
         if (m_galleryGridActive) {
             updateCategoryButtonStates();
         }
-    });
+    };
+    connect(m_thumbnailPanel, &QListWidget::currentRowChanged, this, updateGridTarget);
+    connect(m_thumbnailPanel, &QListWidget::itemSelectionChanged, this, updateGridTarget);
     connect(m_imageView, &ImageView::pdfLoaded, this, [this] { applyActionStates(); });
     connect(m_imageView, &ImageView::animationLoaded, this, &MainWindow::onAnimationLoaded);
     connect(m_imageView, &ImageView::pdfLoadFailed, this, &MainWindow::onPdfLoadFailed);
@@ -545,6 +547,12 @@ void MainWindow::cancelAllWorkers()
 // By the time exec() returns, the thread pool is completely idle.
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    if (m_batchRunning) {
+        // Dávka by běžela dál bez okna, kde ji jde sledovat a zrušit.
+        m_statusLabel->setText(tr("Nejdřív počkejte na dokončení operace se soubory, nebo ji zrušte."));
+        event->ignore();
+        return;
+    }
     if (!confirmDiscardEdits()) {
         event->ignore();
         return;
@@ -1379,7 +1387,7 @@ void MainWindow::setupMenu(const QList<QAction *> &panelToggles)
 
     // ── Úpravy ────────────────────────────────────────────────────────────────
     QMenu *editMenu = menuBar()->addMenu(tr("Ú&pravy"));
-    m_undoAction = editMenu->addAction(tr("Vrátit poslední přesun (i do Delete)"), this,
+    m_undoAction = editMenu->addAction(QString(), this,
                                        &MainWindow::onUndoLast);
     m_undoAction->setShortcut(QKeySequence::Undo);
     updateUndoActionState();
@@ -1731,22 +1739,30 @@ void MainWindow::setupUpdateChecker()
         QMessageBox::warning(this, tr("Aktualizace"), error);
     });
 
-    connect(m_updateChecker, &UpdateChecker::installerReady, this, [this] {
-        // Na neuložené úpravy se ptát dřív, než instalátor začne aplikaci zavírat.
-        if (confirmDiscardEdits()) {
-            m_updateChecker->launchInstaller();
-        } else {
-            if (m_updateProgressDialog) {
-                m_updateProgressDialog->close();
-            }
-            m_statusLabel->setText(tr("Aktualizace odložena. Spustíte ji znovu z nabídky Nápověda."));
-        }
-    });
+    connect(m_updateChecker, &UpdateChecker::installerReady, this, &MainWindow::onInstallerReady);
 
     connect(m_updateChecker, &UpdateChecker::installerStarted, this, [this] {
         // Instalátor běží — ukončit aplikaci, aby mohl přepsat soubory.
         close();
     });
+}
+
+void MainWindow::onInstallerReady()
+{
+    if (m_batchRunning) {
+        // Instalátor aplikaci zavírá, uprostřed operace se soubory to nejde.
+        QTimer::singleShot(200, this, &MainWindow::onInstallerReady);
+        return;
+    }
+    // Na neuložené úpravy se ptát dřív, než instalátor začne aplikaci zavírat.
+    if (confirmDiscardEdits()) {
+        m_updateChecker->launchInstaller();
+    } else {
+        if (m_updateProgressDialog) {
+            m_updateProgressDialog->close();
+        }
+        m_statusLabel->setText(tr("Aktualizace odložena. Spustíte ji znovu z nabídky Nápověda."));
+    }
 }
 
 void MainWindow::scheduleStartupUpdateCheck()
