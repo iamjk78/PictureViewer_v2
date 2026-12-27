@@ -63,6 +63,7 @@ jobs:
   avcodec:
     name: Build avcodec (${{ matrix.system }})
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { system: macos, os: macos-latest }

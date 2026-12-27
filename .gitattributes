@@ -1,0 +1,5 @@
+# Skripty a záplaty čte bash a git apply i na Windows — musí zůstat s LF.
+*.sh    text eol=lf
+*.patch text eol=lf
+
+tests/video-samples/* binary
