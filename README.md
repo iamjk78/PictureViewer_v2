@@ -13,9 +13,9 @@ A fast, no-nonsense image and PDF viewer written in C++20 / Qt6 for **macOS** an
 
 ## Features
 
-- Browse images in a folder — the supported format list is derived from the
-  installed Qt plugins (JPG, PNG, GIF, BMP, WEBP, TIFF and, depending on the
-  environment, HEIC, HEIF, SVG, JP2…)
+- Browse images in a folder — JPG, PNG, GIF, BMP, WEBP, TIFF, SVG and other formats
+  provided by the installed Qt image plugins; HEIC and HEIF only where the platform
+  provides them
 - **Animated GIFs** played through QMovie
 - **Documents** — Word, Excel and PowerPoint (Quick Look on macOS; on Windows
   rendered through an installed Microsoft Office, only after you press the preview
@@ -115,12 +115,16 @@ A fast, no-nonsense image and PDF viewer written in C++20 / Qt6 for **macOS** an
   *Help → Show log folder*
 - **Batch operations show progress** — deleting or moving many files at once
   shows a progress dialog with Cancel, and warns if the folder is still loading
-- **Inline video player** (Qt Multimedia) — MP4, MKV, MOV, WebM and more, played
-  in the app window; loops until stopped; zoom (+/-), mouse pan, fullscreen,
+- **Inline video player** (Qt Multimedia, FFmpeg backend supplied with Qt) — played
+  in the app window; supported extensions: `.mp4`, `.mkv`, `.avi`, `.mov`, `.ts`,
+  `.mpg`, `.mpeg`, `.webm`, `.wmv`, `.m4v`, `.flv`, `.f4v`, `.m2ts`, `.mts`, `.3gp`,
+  `.3g2`, `.divx`, `.asf`; loops until stopped; zoom (+/-), mouse pan, fullscreen,
   arrow-key seeking, volume, buffering overlay; metadata (size, resolution,
   duration, bitrate) and the file's position in the folder in the status bar
-- **Automatic updates** — Help → Check for updates downloads a new release from
-  GitHub, verifies its SHA256 and on Windows installs it directly
+- **Update check** — Help → Check for updates looks for a newer release on GitHub
+  (also quietly after startup). On Windows the app downloads the installer, verifies
+  its SHA256 and installs it; on macOS it only opens the release page, where you
+  download the new .dmg yourself
 - **Window geometry is remembered** — restores position and size; falls back to
   the default size when the screen resolution differs
 - **Consistent toolbar look** — custom colour icons, uniform button size, no
@@ -130,74 +134,78 @@ A fast, no-nonsense image and PDF viewer written in C++20 / Qt6 for **macOS** an
   one is already running
 - Unit tests for the core (Qt Test)
 
-## Building
+## Installation
+
+Pre-built releases are on the [Releases page](https://github.com/iamjk78/PictureViewer_v2/releases):
+
+- **Windows**: `PictureViewer-Setup.exe`, the installer.
+- **macOS**: `PictureViewer-<version>-macOS-arm64.dmg`. It is built for Apple Silicon
+  only (Intel Macs: build from source) and is not signed with a developer certificate,
+  so macOS blocks the first launch:
+  - **macOS 15 (Sequoia) and newer**: try to open the app once; it gets blocked. Then open
+    **System Settings → Privacy & Security**, click **Open Anyway** next to the message
+    about PictureViewer and confirm with your administrator password.
+  - **macOS 14**: right-click the app and choose **Open**.
 
 ### Requirements
 
-All platforms:
-- **CMake** 3.21+ ([cmake.org](https://cmake.org))
-- **Qt 6.5+** ([qt.io](https://www.qt.io/download))
+- **macOS**: 14.4 or newer, Apple Silicon or Intel
+- **Windows**: Windows 10 version 1809 or newer, or Windows 11; 64-bit
+
+## Building from source
+
+### Requirements
+
+- **Qt 6.12.1 or newer** from the official Qt installer, with the modules **Qt PDF**,
+  **Qt Multimedia** and **Qt Image Formats**
+- **CMake 3.21** or newer ([cmake.org](https://cmake.org))
+- **C++20 compiler**: Xcode Command Line Tools on macOS; Visual Studio 2022 with the
+  "Desktop development with C++" workload on Windows
+
+Homebrew Qt works for development on macOS, but it cannot play MKV, WebM, WMV, FLV
+and AVI files.
 
 ### macOS
 
 ```bash
-# Install Qt (via Homebrew)
-brew install qt
+# Configure; replace the path with your Qt installation (e.g. ~/Qt/6.12.1/macos)
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH="$HOME/Qt/6.12.1/macos"
 
 # Build
-mkdir build && cd build
-cmake .. -DCMAKE_BUILD_TYPE=Release
-cmake --build . --parallel
-
-# Run
-./PictureViewer.app/Contents/MacOS/PictureViewer
+cmake --build build --parallel
 
 # Unit tests
-ctest --output-on-failure
-```
+ctest --test-dir build --parallel 4 --output-on-failure
 
-**Note**: if Qt is installed elsewhere, point CMake at it:
-```bash
-cmake .. -DCMAKE_PREFIX_PATH=/path/to/Qt/6.5.3 -DCMAKE_BUILD_TYPE=Release
+# Run
+./build/PictureViewer.app/Contents/MacOS/PictureViewer
 ```
 
 ### Windows
 
-#### 1. Install dependencies
-
-**Visual Studio 2022** (the Community Edition is free)
-- Download from [microsoft.com](https://visualstudio.microsoft.com)
-- Select "Desktop development with C++" during installation
-
-**CMake**
-- Download from [cmake.org](https://cmake.org)
-- Install with the regular .exe installer
-
-**Qt 6.5.3+**
-- Download the Qt Online Installer from [qt.io](https://www.qt.io/download)
-- Run it and select: Qt → 6.5.3 (or newer) → MSVC 2022 64-bit
-- Note the installation path (e.g. `C:\Qt\6.5.3`)
-
-#### 2. Build in PowerShell or cmd
-
 ```powershell
 git clone https://github.com/iamjk78/PictureViewer_v2.git
 cd PictureViewer_v2
-mkdir build
-cd build
 
-# Replace C:\Qt\6.5.3 with your Qt installation path
-cmake .. -G "Visual Studio 17 2022" -A x64 `
-  -DCMAKE_PREFIX_PATH="C:\Qt\6.5.3\msvc2019_64" `
-  -DCMAKE_BUILD_TYPE=Release
+# Replace C:\Qt\6.12.1 with your Qt installation path
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+  -DCMAKE_PREFIX_PATH="C:\Qt\6.12.1\msvc2022_64"
 
-cmake --build . --config Release --parallel
+cmake --build build --config Release --parallel
+
+# Unit tests
+ctest --test-dir build --build-config Release --parallel 4 --output-on-failure
+
+# Run
+.\build\Release\PictureViewer.exe
 ```
 
-#### 3. Run
+The executable does not carry the Qt DLLs and plugins with it. To run it outside the
+Qt development environment, copy them next to it with `windeployqt`:
 
 ```powershell
-.\Release\PictureViewer.exe
+C:\Qt\6.12.1\msvc2022_64\bin\windeployqt.exe --release --no-translations build\Release\PictureViewer.exe
 ```
 
 ---
@@ -220,6 +228,9 @@ cmake --build . --config Release --parallel
 | `Space` | Play / pause (in video) |
 | `+` / `-` | Zoom (images and video) |
 | `0` / `Space` | Original size / fit to window |
+| `Ctrl+O` (`⌘O` on macOS) | Open file |
+| `Ctrl+Shift+O` (`⌘⇧O` on macOS) | Open folder |
+| `Ctrl+T` (`⌘T` on macOS) | Show / hide side panels |
 | `Esc` | Cancel crop / leave fullscreen / cancel folder loading, otherwise close |
 
 Right-clicking an image opens a context menu (reveal in Finder, copy image /
@@ -251,6 +262,13 @@ Written in C++20 with the Qt6 framework. Layout:
 - `src/core/` — GUI-free logic
 - `src/workers/` — asynchronous tasks (FolderScanWorker, ThumbnailWorker)
 - `tests/` — unit tests for the core (Qt Test), run via `ctest`
+
+---
+
+## Licence
+
+PictureViewer is released under the MIT licence (see [LICENSE](LICENSE)). Third-party
+licences are in [licenses/](licenses/).
 
 ---
 
