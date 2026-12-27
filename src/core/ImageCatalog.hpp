@@ -30,6 +30,7 @@ public:
     // sortKey + ascending určují pořadí výsledného seznamu.
     // Filtrování podle štítků se dělá až nad výsledkem v app vrstvě
     // (MainWindow::onScanComplete) — core nesmí záviset na CategoryManager.
+    // Totéž co loadFolderStreaming(), jen bez průběžných dávek.
     QStringList loadFolder(const QString &folderPath,
                            bool includePdf = true,
                            SortKey sortKey = SortKey::Name,
@@ -42,14 +43,15 @@ public:
     // dávkách a každá se hned předá onBatch() (v pořadí, v jakém ji úložiště
     // vrací — nesetříděné), takže volající může první soubory ukázat dřív,
     // než se dočte celá složka. Na konci vrátí kompletní seznam seřazený
-    // podle jména (bez dalšího čtení z disku). isCancelled se kontroluje při
-    // KAŽDÉM souboru; po zrušení vrací prázdný seznam a už nic nevydá.
+    // podle sortKey (bez dalšího čtení z disku; při shodě rozhoduje jméno).
+    // isCancelled se kontroluje při KAŽDÉM souboru; po zrušení vrací prázdný
+    // seznam a už nic nevydá.
     // Dávka se vydá po maxBatch souborech nebo po flushMs od poslední.
-    // Řazení podle data/velikosti potřebuje stat() všech souborů — pro ně
-    // použij loadFolder(); tahle varianta řadí jen podle jména.
     // Výpis (na macOS getattrlistbulk, viz BulkDirectoryLister) dodá u každého
     // souboru i čas změny a velikost; pokud je zadán stamps, uloží se tam,
     // aby generátory miniatur nemusely dělat stat() na každý soubor.
+    // subfolders: sem se z téhož výpisu přidají jména viditelných podsložek
+    // (nesetříděná, viz FolderNavigator::sortedSubfolderNames()).
     QStringList loadFolderStreaming(const QString &folderPath,
                                     bool includePdf,
                                     bool ascending,
@@ -59,7 +61,9 @@ public:
                                     const std::function<void(const QStringList &)> &onBatch,
                                     int maxBatch = 500,
                                     int flushMs = 300,
-                                    FileStampIndex *stamps = nullptr) const;
+                                    FileStampIndex *stamps = nullptr,
+                                    SortKey sortKey = SortKey::Name,
+                                    QStringList *subfolders = nullptr) const;
     // Rozhodnutí podle přípony (bez dotazu na úložiště).
     bool isSupportedSuffix(const QString &suffix,
                            bool includePdf = true,
