@@ -289,6 +289,8 @@ void MainWindow::setupEmptyHint()
     layout->setSpacing(12);
     auto *text = new QLabel(tr("Otevřete složku nebo obrázek, nebo je sem přetáhněte."), m_emptyHint);
     text->setAlignment(Qt::AlignCenter);
+    // Plocha obrázku i mřížka jsou tmavé v obou motivech.
+    text->setStyleSheet(QStringLiteral("color: #d6d6d6;"));
     layout->addWidget(text);
     auto *button = new QPushButton(tr("Otevřít složku…"), m_emptyHint);
     button->setFocusPolicy(Qt::TabFocus);
