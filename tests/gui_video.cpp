@@ -336,9 +336,10 @@ private slots:
         QFETCH(QString, path);
         QSignalSpy errors(m_player.get(), &VideoPlayer::playbackError);
         m_player->playFile(path);
-        const bool shown = QTest::qWaitFor([this] { return hasFrame(); }, 10000);
-        if (!shown && QFileInfo(path).fileName().startsWith(QStringLiteral("av1"))
-            && !qEnvironmentVariableIsSet("PV_REQUIRE_AV1")) {
+        const bool optional = QFileInfo(path).fileName().startsWith(QStringLiteral("av1"))
+                              && !qEnvironmentVariableIsSet("PV_REQUIRE_AV1");
+        const bool shown = QTest::qWaitFor([this] { return hasFrame(); }, optional ? 3000 : 10000);
+        if (!shown && optional) {
             QSKIP("Použitý FFmpeg neumí AV1 dekódovat.");
         }
         QVERIFY2(shown, errors.isEmpty() ? "bez obrazu" : qPrintable(errors.first().first().toString()));
