@@ -186,7 +186,12 @@ private:
     void restoreLastFolder();
     void startRestoreLoad(const QString &folder);
     void onRestoreTimeout();
+    // Bez dotazu na neuložené úpravy; akce uživatele jdou přes navigateTo().
     void showImage(int index);
+    // Přechod na soubor na přání uživatele: zeptá se na neuložené úpravy.
+    void navigateTo(int index);
+    // Zobrazení z výpisu složky: snímek obrazovky a úpravy souboru editedPath zůstanou.
+    void showScannedImage(int index, const QString &editedPath);
     void updateStatus(const QString &path);
     void onImageChangedOnDisk(const QString &path);
     // Nastaví m_scanRunning a dá vědět částem, které soupeří o síť (prefetch, zahřívání).
@@ -217,7 +222,13 @@ private:
     // obrázek po každém odebrání) — volající pak zavolá showCurrentAfterRemoval().
     void removeImageFromList(int index, bool showNext = true);
     // Zobrazí soubor na (zaokrouhleném) indexu po sérii removeImageFromList(…, false).
-    void showCurrentAfterRemoval(int anchorIndex);
+    // editedPath: upravený soubor, o který šlo (viz editedFileIn) — zůstal-li
+    // v seznamu, úpravy se nezahodí.
+    void showCurrentAfterRemoval(int anchorIndex, const QString &editedPath);
+    // Zobrazený soubor, pokud má neuložené úpravy a je mezi files.
+    QString editedFileIn(const QStringList &files) const;
+    // done bez tečky; doplní nepovedené soubory (jménem jen první) a přerušení.
+    static QString batchResultText(const QString &done, const QStringList &failed, bool canceled);
     void updateConfirmationActionState();
     void disableImageBrowsing();
     void enableImageBrowsing();
@@ -371,7 +382,7 @@ private:
     int m_scanStreamedCount = 0;        // kolik souborů zatím přišlo
     QSet<QString> m_removedDuringScan;            // smazané / přesunuté za běhu skenu
     QHash<QString, QString> m_renamedDuringScan;  // přejmenované za běhu skenu (starý → nový)
-    QString m_reloadedPath;              // zobrazený soubor, jehož složka se právě obnovuje (F5)
+    QString m_reloadedPath;              // soubor zobrazený už během načítání jeho složky (F5, otevření souboru)
     int m_indexBeforeScan = -1;          // m_currentIndex před displayPathEarly (pro zrušení skenu)
     QString m_folderBeforeScan;         // pro návrat při zrušení před první dávkou
     QWidget *m_scanProgressWidget = nullptr;   // "Načítám složku… N souborů [Zrušit]"
@@ -538,8 +549,32 @@ private:
     // Opustí rozpracované načítání dokumentu, obrázku, stahování i převod.
     // Soubor, na který míří akce (v mřížce Galerie zvýrazněná položka).
     int targetIndex() const;
-    // false = uživatel nechce zahodit neuložené úpravy.
+    // Dotaz na neuložené úpravy; false = uživatel je chce nechat. Nic nemění —
+    // pro akce, které ještě nemusí proběhnout.
+    bool askDiscardEdits();
+    // Totéž a úpravy se hned považují za zahozené.
     bool confirmDiscardEdits();
+    // Totéž a místo úprav se zobrazí původní soubor (akce, která na něm zůstává).
+    bool revertEdits();
+    // Dotaz před odebráním souborů: bez něj, je-li mezi nimi ten zobrazený.
+    bool confirmLeavingEditsFor(const QStringList &files);
+    bool m_askingDiscard = false;
+    // true (a hlášení) = pod videem z klávesy G nebo nad snímkem není soubor,
+    // se kterým by šlo pracovat.
+    bool refuseWithoutFile();
+    // Soubory miniatur v cache; zjistit PŘED smazáním nebo přepsáním souboru.
+    QStringList cachedThumbnails(const QString &path) const;
+
+    // ── Stavový řádek ────────────────────────────────────────────────────────
+    // Výsledek hromadné operace zůstane aspoň kResultStatusMs; údaje o souboru
+    // (setFileStatus) zatím počkají.
+    static constexpr int kResultStatusMs = 4000;
+    void showResultStatus(const QString &text);
+    void setFileStatus(const QString &text);
+    bool resultStatusHeld() const;
+    QTimer *m_resultStatusTimer = nullptr;
+    QString m_resultStatus;
+    QString m_fileStatus;
     // Výsledky čtení na pozadí z ImageView.
     void onAnimationLoaded(const QString &path, bool animated);
     void onPdfLoadFailed(const QString &path);

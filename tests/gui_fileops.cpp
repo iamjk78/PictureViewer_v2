@@ -393,7 +393,7 @@ private slots:
         QCOMPARE(filesIn(m_dst), (QStringList{"a.jpg", "c.jpg"}));
         QCOMPARE(contents(src("b.jpg")), locked);
         QTRY_VERIFY(statusMentions(window, QStringLiteral(
-            "Přesunuto 2 souborů do 'Cíl', 1 se nepodařilo přesunout.")));
+            "Přesunuty 2 soubory do 'Cíl', 1 se nepodařilo (b.jpg).")));
         QCOMPARE(window.findChild<ThumbnailPanel *>()->count(), 1);
         VERIFY_DIALOGS(dialogs);
         window.close();
@@ -507,7 +507,7 @@ private slots:
         file.close();
         const QByteArray changed = contents(src("a.png"));
 
-        DialogScript dialogs({{QStringLiteral("Ano"), {}}, {QStringLiteral("OK"), {}}});
+        DialogScript dialogs({{QStringLiteral("Přepsat originál"), {}}, {QStringLiteral("OK"), {}}});
         save->trigger();
         VERIFY_DIALOGS(dialogs);
         QVERIFY2(dialogs.seen().value(1).contains(QStringLiteral("na disku změnil")),
@@ -535,7 +535,7 @@ private slots:
         rotate->trigger();
         QTRY_VERIFY(save->isEnabled());
 
-        DialogScript dialogs({{QStringLiteral("Ano"), {}}});
+        DialogScript dialogs({{QStringLiteral("Přepsat originál"), {}}});
         save->trigger();
         VERIFY_DIALOGS(dialogs);
 

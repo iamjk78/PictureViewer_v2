@@ -18,6 +18,7 @@
 #include "app/ThumbnailPanel.hpp"
 #include "app/ToolbarStyle.hpp"
 #include "core/CompanionFinder.hpp"
+#include "core/CzechPlural.hpp"
 #include "core/FileNaming.hpp"
 
 #include <QColorDialog>
@@ -413,11 +414,11 @@ QStringList MainWindow::resolveCompanionSet(const QString &activeFile, const QSt
 
 void MainWindow::onMoveButtonClicked(int moveButtonId)
 {
-    if (m_imagePaths.isEmpty() || m_currentIndex < 0 || m_batchRunning || m_browsingLocked) {
+    if (m_batchRunning) {
         return;
     }
     // Nad snímkem obrazovky ukazuje index na jiný soubor, než uživatel vidí.
-    if (isCapture()) {
+    if (refuseWithoutFile()) {
         return;
     }
 
@@ -445,9 +446,12 @@ void MainWindow::onMoveButtonClicked(int moveButtonId)
     if (filesToMove.size() > 1 && !confirmBatchWhileLoading(tr("přesunout"), static_cast<int>(filesToMove.size()))) {
         return;
     }
+    if (!confirmLeavingEditsFor(filesToMove)) {
+        return;
+    }
 
     int movedCount = 0;
-    int failedCount = 0;
+    QStringList failed;
     const int anchorIndex = qBound(0, targetIndex(), static_cast<int>(m_imagePaths.size()));   // sken pod dialogem mohl index zneplatnit
     // Soubory před aktuálním, které se přesunou, posouvají index aktuálního —
     // stejně jako u mazání (viz deleteImageToTrash) se musí odečíst, jinak se
@@ -455,6 +459,7 @@ void MainWindow::onMoveButtonClicked(int moveButtonId)
     const QSet<QString> beforeAnchor(m_imagePaths.begin(),
                                      m_imagePaths.begin() + anchorIndex);
     int removedBeforeAnchor = 0;
+    const QString editedPath = editedFileIn(filesToMove);
     bool removedAny = false;
     // Soubor, který už byl přesunut jako pár, přeskočit, pokud je i ve výběru.
     QSet<QString> handled;
@@ -518,7 +523,7 @@ void MainWindow::onMoveButtonClicked(int moveButtonId)
                 continue;
             }
             if (!performSingleMove(f, targetPaths.at(i), group)) {
-                ++failedCount;
+                failed.append(QFileInfo(f).fileName());
             } else {
                 ++movedCount;
                 // Odebrat z UI jen pokud je pár součástí aktuálního seznamu
@@ -539,7 +544,7 @@ void MainWindow::onMoveButtonClicked(int moveButtonId)
     }
 
     if (removedAny) {
-        showCurrentAfterRemoval(anchorIndex - removedBeforeAnchor);
+        showCurrentAfterRemoval(anchorIndex - removedBeforeAnchor, editedPath);
     } else if (documentReleased && m_currentIndex >= 0 && m_currentIndex < m_imagePaths.size()) {
         showImage(m_currentIndex);   // nic se nepřesunulo — vrátit zobrazení PDF / GIF
     }
@@ -548,15 +553,12 @@ void MainWindow::onMoveButtonClicked(int moveButtonId)
                   .arg(button.name).arg(movedCount)
                   .arg(progress.canceled() ? QStringLiteral(", přerušeno uživatelem") : QString()));
     // Neúspěch jediného souboru už i s důvodem ohlásil performSingleMove().
-    if (movedCount > 1 || progress.canceled() || (failedCount > 0 && movedCount + failedCount > 1)) {
-        QString message = failedCount > 0
-            ? tr("Přesunuto %1 souborů do '%2', %3 se nepodařilo přesunout.")
-                  .arg(QString::number(movedCount), button.name, QString::number(failedCount))
-            : tr("Přesunuto %1 souborů do '%2'.").arg(QString::number(movedCount), button.name);
-        if (progress.canceled()) {
-            message += tr(" Přerušeno uživatelem.");
-        }
-        m_statusLabel->setText(message);
+    if (movedCount > 1 || progress.canceled() || (!failed.isEmpty() && movedCount + failed.size() > 1)) {
+        const QString message = czechPlural(movedCount, tr("Přesunut %1 soubor do '%2'"),
+                                            tr("Přesunuty %1 soubory do '%2'"),
+                                            tr("Přesunuto %1 souborů do '%2'"))
+                                    .arg(QString::number(movedCount), button.name);
+        showResultStatus(batchResultText(message, failed, progress.canceled()));
     }
 }
 
@@ -590,6 +592,10 @@ void MainWindow::undoLastGroup(QList<MoveGroup> &history, const QString &notFoun
                     .arg(shownName(QFileInfo(originalPath).fileName())));
             return;
         }
+    }
+
+    if (!askDiscardEdits()) {
+        return;
     }
 
     QString anyOriginal;
@@ -630,6 +636,7 @@ void MainWindow::undoLastGroup(QList<MoveGroup> &history, const QString &notFoun
 
     if (!anyOriginal.isEmpty()) {
         m_requestedFile = anyOriginal;
+        m_imageModified = false;   // zahození už uživatel potvrdil
         loadFolder(QFileInfo(anyOriginal).absolutePath());
     } else if (failed.isEmpty()) {
         m_statusLabel->setText(notFoundMessage);
