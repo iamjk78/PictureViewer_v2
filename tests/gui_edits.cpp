@@ -551,19 +551,14 @@ private slots:
         window.close();
     }
 
-    // Obrázek větší než celá paměťová cache nemá otisk z cache — ochrana platí i tak.
-    void save_hugeImageChangedOnDiskIsNotOverwritten()
+    // Obrázek, který se nevejde do paměťové cache — ochrana platí i tak.
+    void save_uncachedImageChangedOnDiskIsNotOverwritten()
     {
-        QImageReader::setAllocationLimit(512);
-        {
-            QImage huge(8300, 8300, QImage::Format_RGB32);
-            huge.fill(Qt::blue);
-            QVERIFY(huge.sizeInBytes() / 1024 > ImageLoader::DefaultCacheLimitKb);
-            QVERIFY(huge.save(at("a.bmp"), "BMP"));
-        }
+        saveColor(at("a.bmp"), Qt::blue, QSize(200, 100));
         MainWindow window;
+        window.findChild<ImageLoader *>()->setCacheLimitForTesting(1);
         QVERIFY(openAndWait(window, at("a.bmp"), 1));
-        QTRY_COMPARE_WITH_TIMEOUT(shownSize(window), QSize(8300, 8300), 20000);
+        QTRY_COMPARE(shownSize(window), QSize(200, 100));
         actionByToolTip(window, QStringLiteral("Otočit doprava"))->trigger();
         saveColor(at("a.bmp"), Qt::green, QSize(20, 10));
         {
@@ -575,6 +570,124 @@ private slots:
         Answers closing({{kYes}});
         window.close();
         VERIFY_ANSWERS(closing);
+    }
+
+    // Nezměněný necachovaný obrázek přepsat jde.
+    void save_uncachedImageCanBeOverwritten()
+    {
+        saveColor(at("a.bmp"), Qt::blue, QSize(200, 100));
+        MainWindow window;
+        window.findChild<ImageLoader *>()->setCacheLimitForTesting(1);
+        QVERIFY(openAndWait(window, at("a.bmp"), 1));
+        QTRY_COMPARE(shownSize(window), QSize(200, 100));
+        actionByToolTip(window, QStringLiteral("Otočit doprava"))->trigger();
+        Answers answers({{QStringLiteral("Přepsat originál")}});
+        actionByToolTip(window, QStringLiteral("přepsat originál"))->trigger();
+        VERIFY_ANSWERS(answers);
+        QCOMPARE(QImageReader(at("a.bmp")).size(), QSize(100, 200));
+        window.close();
+    }
+
+    // Ctrl/⌘Z vrací akce od poslední, ať šlo o přesun nebo o složku Delete.
+    void undo_revertsWhateverCameLast()
+    {
+        const QString target = QFileInfo(m_temp->path()).canonicalFilePath() + QStringLiteral("/cil");
+        QVERIFY(QDir().mkpath(target));
+        {
+            SettingsManager settings(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+                                     + QStringLiteral("/profiles/Výchozí/config.ini"));
+            QVERIFY(settings.addMoveButton(QStringLiteral("Cíl"), target, QStringLiteral("#336699")) >= 0);
+            settings.setMoveToolbarVisible(true);
+        }
+        makeWideImages();
+        MainWindow window;
+        QVERIFY(openAndWait(window, at("a.png"), 4));
+        QAction *undo = nullptr;
+        for (QAction *action : window.findChildren<QAction *>()) {
+            if (action->shortcut() == QKeySequence(QKeySequence::Undo)) {
+                undo = action;
+            }
+        }
+        QVERIFY(undo && !undo->isEnabled());
+        const auto clickMove = [&] {
+            for (QPushButton *button : window.findChildren<QPushButton *>()) {
+                if (button->text() == QStringLiteral("Cíl")) {
+                    QTRY_VERIFY(button->isEnabled());
+                    button->click();
+                    return;
+                }
+            }
+            QFAIL("chybí tlačítko přesunu");
+        };
+        const auto settled = [&](int count) {
+            return QTest::qWaitFor([&] {
+                return window.findChild<ThumbnailPanel *>()->count() == count
+                       && !statusMentions(window, QStringLiteral("Načítám složku…"));
+            }, 5000);
+        };
+
+        clickMove();                               // a → cíl
+        QTest::keyClick(&window, Qt::Key_D);       // b → Delete
+        clickMove();                               // c → cíl
+        QCOMPARE(files(), (QStringList{"d.png"}));
+        QVERIFY(undo->isEnabled());
+
+        undo->trigger();
+        QCOMPARE(files(), (QStringList{"c.png", "d.png"}));
+        QVERIFY(settled(2));
+        undo->trigger();
+        QCOMPARE(files(), (QStringList{"b.png", "c.png", "d.png"}));
+        QVERIFY(settled(3));
+        QVERIFY(!actionByToolTip(window, QStringLiteral("Vrátit poslední soubor"))->isEnabled());
+
+        // Tlačítka na lištách dál vracejí jen svou historii.
+        QTest::keyClick(&window, Qt::Key_D);
+        QCOMPARE(files().size(), 2);
+        actionByToolTip(window, QStringLiteral("Vrátit poslední přesunutý"))->trigger();
+        QVERIFY(files().contains(QStringLiteral("a.png")));
+        QVERIFY(settled(3));
+        QVERIFY(undo->isEnabled());
+        undo->trigger();
+        QCOMPARE(files(), (QStringList{"a.png", "b.png", "c.png", "d.png"}));
+        QVERIFY(settled(4));
+        QVERIFY(!undo->isEnabled());
+        window.close();
+    }
+
+    // Na macOS jde nabídka otevřít i přes dialog průběhu dávky.
+    void batch_menuActionsAreIgnoredWhileRunning()
+    {
+        makeWideImages();
+        MainWindow window;
+        QVERIFY(openAndWait(window, at("a.png"), 4));
+        QTest::keyClick(&window, Qt::Key_D);   // ať je co vracet
+        QAction *rotate = actionByToolTip(window, QStringLiteral("Otočit doprava"));
+        QTRY_VERIFY(rotate->isEnabled());
+        rotate->trigger();
+        auto *panel = window.findChild<ThumbnailPanel *>();
+        panel->item(0)->setSelected(true);
+        panel->item(1)->setSelected(true);
+
+        auto reset = qScopeGuard([] { BatchProgress::setStepDelayForTesting(0); });
+        BatchProgress::setStepDelayForTesting(100);
+        int triggered = 0;
+        Answers none;
+        QTimer::singleShot(20, &window, [&] {
+            for (const char *name : {"přepsat originál", "Uložit jako nový soubor",
+                                     "Změnit velikost a formát", "Přejmenovat obrázek",
+                                     "Vrátit poslední soubor", "Smazat obrázek"}) {
+                QAction *action = actionByToolTip(window, QString::fromUtf8(name));
+                triggered += action && action->isEnabled() ? 1 : 0;
+                action->trigger();
+            }
+        });
+        QTest::keyClick(&window, Qt::Key_D);
+        QCOMPARE(triggered, 6);
+        VERIFY_ANSWERS(none);
+        QCOMPARE(files(), (QStringList{"d.png"}));
+        QCOMPARE(QDir(at("Delete")).entryList(QDir::Files, QDir::Name),
+                 (QStringList{"a.png", "b.png", "c.png"}));
+        window.close();
     }
 
     void thumbnails_disappearWithDeletedAndOverwrittenFiles()

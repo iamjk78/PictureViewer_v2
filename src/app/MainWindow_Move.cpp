@@ -483,8 +483,9 @@ void MainWindow::onMoveButtonClicked(int moveButtonId)
     }
 }
 
-void MainWindow::appendToHistory(QList<MoveGroup> &history, const MoveGroup &group)
+void MainWindow::appendToHistory(QList<MoveGroup> &history, MoveGroup group)
 {
+    group.sequence = ++m_lastUndoSequence;
     history.append(group);
     while (history.size() > kMaxUndoHistory) {
         history.removeFirst();
@@ -522,6 +523,7 @@ void MainWindow::undoLastGroup(QList<MoveGroup> &history, const QString &notFoun
     QString anyOriginal;
     QStringList failed;
     MoveGroup remaining;
+    remaining.sequence = group.sequence;
     for (const FileMovePair &pair : group) {
         const QString &movedPath    = pair.first;
         const QString &originalPath = pair.second;
@@ -577,6 +579,25 @@ void MainWindow::updateMoveUndoButtonState()
 {
     if (m_moveUndoAction) {
         m_moveUndoAction->setEnabled(!m_moveHistory.isEmpty());
+    }
+    updateUndoActionState();
+}
+
+void MainWindow::onUndoLast()
+{
+    const int lastMove = m_moveHistory.isEmpty() ? 0 : m_moveHistory.last().sequence;
+    const int lastDelete = m_deleteHistory.isEmpty() ? 0 : m_deleteHistory.last().sequence;
+    if (lastDelete > lastMove) {
+        onUndoDelete();
+    } else {
+        onUndoMove();
+    }
+}
+
+void MainWindow::updateUndoActionState()
+{
+    if (m_undoAction) {
+        m_undoAction->setEnabled(!m_moveHistory.isEmpty() || !m_deleteHistory.isEmpty());
     }
 }
 

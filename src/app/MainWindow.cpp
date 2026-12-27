@@ -1362,11 +1362,10 @@ void MainWindow::setupMenu(const QList<QAction *> &panelToggles)
 
     // ── Úpravy ────────────────────────────────────────────────────────────────
     QMenu *editMenu = menuBar()->addMenu(tr("Ú&pravy"));
-    // Na liště Přesun zůstane jen šipka (iconText), v nabídce je popisek.
-    m_moveUndoAction->setText(tr("Vrátit poslední přesun"));
-    m_moveUndoAction->setIconText(QStringLiteral("↩"));
-    m_moveUndoAction->setShortcut(QKeySequence::Undo);
-    editMenu->addAction(m_moveUndoAction);
+    m_undoAction = editMenu->addAction(tr("Vrátit poslední přesun (i do Delete)"), this,
+                                       &MainWindow::onUndoLast);
+    m_undoAction->setShortcut(QKeySequence::Undo);
+    updateUndoActionState();
     editMenu->addSeparator();
     editMenu->addActions({m_rotateLeftAction, m_rotateRightAction, m_cropAction});
     editMenu->addSeparator();
@@ -1431,7 +1430,7 @@ void MainWindow::setupMenu(const QList<QAction *> &panelToggles)
     });
 
     // Zkratky musí platit i se skrytou lištou a nabídkou (celá obrazovka).
-    addActions({m_saveAction, m_saveAsAction, m_moveUndoAction, selectAllAction,
+    addActions({m_saveAction, m_saveAsAction, m_undoAction, selectAllAction,
                 m_resetZoomAction, zoomInAction, zoomOutAction});
 
     // ── Profily ──────────────────────────────────────────────────────────────

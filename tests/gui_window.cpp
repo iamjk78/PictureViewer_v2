@@ -336,7 +336,7 @@ private slots:
                          "Uložit (přepsat originál)", "Uložit jako…", "Přejmenovat obrázek",
                          "Změnit velikost a formát…", "Smazat obrázek", "Vrátit poslední soubor",
                          "&Konec"}},
-            {"Ú&pravy", {"Vrátit poslední přesun", "Otočit doleva", "Otočit doprava",
+            {"Ú&pravy", {"Vrátit poslední přesun (i do Delete)", "Otočit doleva", "Otočit doprava",
                          "Ořez obrázku", "Kopírovat obrázek", "Vybrat všechny náhledy"}},
             {"&Zobrazení", {"Přizpůsobit oknu", "Originální velikost (1:1)", "Přiblížit", "Oddálit",
                             "Celá obrazovka (F)", "▶ Slideshow (S)", "Panel náhledů",
@@ -356,8 +356,6 @@ private slots:
         }
         QCOMPARE(actionByText(window, "&Konec")->menuRole(), QAction::QuitRole);
         QCOMPARE(actionByText(window, "O programu")->menuRole(), QAction::AboutRole);
-        // Na liště Přesun zůstává šipka.
-        QCOMPARE(actionByText(window, "Vrátit poslední přesun")->iconText(), QStringLiteral("↩"));
     }
 
     void panelMenuItemTogglesAndRemembersTheToolbar()
@@ -479,7 +477,7 @@ private slots:
         SettingsManager(config() + "/profiles/A/config.ini", "A").addMoveButton("Cíl", target.path());
         MainWindow window;
         openImages(window, dir, 2);
-        QAction *undo = actionByText(window, "Vrátit poslední přesun");
+        QAction *undo = actionByText(window, "Vrátit poslední přesun (i do Delete)");
         QPushButton *move = nullptr;
         for (QPushButton *button : window.findChildren<QPushButton *>()) {
             if (button->text() == "Cíl") {

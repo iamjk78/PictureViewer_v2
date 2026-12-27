@@ -99,7 +99,10 @@ public:
     // jedna uživatelská akce (aktivní soubor + jeho párové soubory). Undo vrací
     // celou skupinu jedním krokem. Pár = {cílová cesta, původní cesta}.
     using FileMovePair = QPair<QString, QString>;
-    using MoveGroup    = QList<FileMovePair>;
+    struct MoveGroup : QList<FileMovePair>
+    {
+        int sequence = 0;   // pořadí akce napříč oběma historiemi (viz onUndoLast)
+    };
 
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override;
@@ -349,6 +352,11 @@ private:
     bool performSingleMove(const QString &filePath, const QString &targetPath, MoveGroup &group);
     void onUndoMove();
     void updateMoveUndoButtonState();
+    // Nabídka Úpravy a Ctrl/⌘Z: vrátí poslední akci, ať to byl přesun, nebo Delete.
+    void onUndoLast();
+    void updateUndoActionState();
+    QAction *m_undoAction = nullptr;
+    int m_lastUndoSequence = 0;
     QString pickRandomUnusedMoveColor() const;
 
     // Párové soubory (obrázek/video se stejným názvem). Vrátí seznam souborů,
@@ -521,7 +529,7 @@ private:
     // stejně nikdo nebude a bez stropu by seznam při hromadném třídění tisíců
     // souborů rostl donekonečna. Nejstarší záznamy se zahazují.
     static constexpr int kMaxUndoHistory = 200;
-    void appendToHistory(QList<MoveGroup> &history, const MoveGroup &group);
+    void appendToHistory(QList<MoveGroup> &history, MoveGroup group);
     QToolBar *m_pdfToolbar = nullptr;          // Toolbar pro PDF — viditelný jen při PDF
     QDockWidget *m_metadataDock = nullptr;
     MetadataPanel *m_metadataPanel = nullptr;

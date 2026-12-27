@@ -1224,9 +1224,6 @@ void MainWindow::onImageDecoded(const QString &path, const QImage &image)
         return;
     }
     m_shownStamp = m_imageLoader->cachedStamp(path);
-    if (m_shownStamp.isEmpty()) {
-        m_shownStamp = ImageLoader::cacheKey(path);   // větší než celá paměťová cache
-    }
     m_imageView->setImage(image);
     applyActionStates();
 }
@@ -2315,6 +2312,7 @@ void MainWindow::updateRecycleButtonState()
     if (m_recycleAction) {
         m_recycleAction->setEnabled(!m_deleteHistory.isEmpty());
     }
+    updateUndoActionState();
 }
 
 void MainWindow::cancelContentLoading()
@@ -2447,6 +2445,9 @@ bool MainWindow::saveImageToPath(const QString &targetPath, const QImage &image,
 
 void MainWindow::onSaveImage()
 {
+    if (m_batchRunning) {
+        return;   // na macOS jde nabídka i přes dialog průběhu
+    }
     if (m_currentIndex < 0 || m_currentIndex >= m_imagePaths.size()) {
         return;
     }
@@ -2504,6 +2505,9 @@ void MainWindow::onSaveImage()
 
 void MainWindow::onSaveAsImage()
 {
+    if (m_batchRunning) {
+        return;
+    }
     const bool hasCurrentFile = m_currentIndex >= 0 && m_currentIndex < m_imagePaths.size();
     // Snímek jde uložit i BEZ otevřené složky (hned po startu aplikace) —
     // dřív se tu skončilo na chybějícím indexu a snímek nešel uložit vůbec.
@@ -2568,6 +2572,9 @@ void MainWindow::onSaveAsImage()
 
 void MainWindow::onResizeImage()
 {
+    if (m_batchRunning) {
+        return;
+    }
     const QImage displayed = m_imageView->displayedImage();
     if (displayed.isNull()) {
         return;
