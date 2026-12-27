@@ -98,12 +98,8 @@ function Test-File([string] $file) {
         $p.Refresh()
         if ($p.HasExited) { throw "${name}: the app crashed, exit code $($p.ExitCode)." }
         Write-Host ('{0}: running, content covers {1:P0} of the screen' -f $name, $share)
-        if ($share -lt 0.05) {
-            if ($name -eq 'sample.mp4') {
-                Write-Host "::warning::$name was not recognized on the screenshot, check it manually."
-            } elseif ($name -notlike '*.txt') {
-                throw "${name}: the picture is not visible on the screenshot."
-            }
+        if ($share -lt 0.05 -and $name -notlike '*.txt') {
+            throw "${name}: the picture is not visible on the screenshot."
         }
 
         [void] $p.CloseMainWindow()
@@ -176,7 +172,14 @@ $files = @(
 )
 # Projít všechny soubory i po chybě, ať je z jednoho běhu vidět vše.
 $errors = @()
+$videosEnabled = $false
 foreach ($file in $files) {
+    if (-not $videosEnabled -and $file -match '\.(mp4|webm)$') {
+        # Videa jsou ve výchozím nastavení vypnutá; konfigurace vznikla prvním spuštěním.
+        Get-ChildItem "$configDir\profiles" -Recurse -Filter config.ini |
+            ForEach-Object { Add-Content $_.FullName "`r`n[Processing]`r`nenable_videos=true" }
+        $videosEnabled = $true
+    }
     try { Test-File $file } catch { $errors += "$_"; Write-Host "::error::$_" }
 }
 
