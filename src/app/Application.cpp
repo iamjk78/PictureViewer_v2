@@ -7,7 +7,6 @@
 #include <QSysInfo>
 #include <QFileOpenEvent>
 #include <QImageReader>
-#include <QLibraryInfo>
 #include <QPainter>
 #include <QPixmap>
 #include <QProcess>
@@ -53,21 +52,19 @@ namespace pictureviewer {
 
 bool installCzechQtTranslation(QCoreApplication &app)
 {
-    // Vývojová instalace Qt, pak vedle aplikace (bundle / složka s exe), pak zdroje.
-    const QStringList directories = {
-        QLibraryInfo::path(QLibraryInfo::TranslationsPath),
-        QCoreApplication::applicationDirPath() + QStringLiteral("/../Resources/translations"),
-        QCoreApplication::applicationDirPath() + QStringLiteral("/translations"),
-        QStringLiteral(":/i18n"),
-    };
-    auto translator = std::make_unique<QTranslator>();
-    for (const QString &directory : directories) {
-        if (translator->load(QStringLiteral("qtbase_cs"), directory)) {
+    bool complete = true;
+    // Vložené do programu, viz src/core/CMakeLists.txt.
+    for (const QString &file : {QStringLiteral(":/i18n/qtbase_cs.qm"),
+                                QStringLiteral(":/i18n/qtmultimedia_cs.qm")}) {
+        auto translator = std::make_unique<QTranslator>();
+        if (translator->load(file)) {
             translator->setParent(&app);
-            return app.installTranslator(translator.release());
+            app.installTranslator(translator.release());
+        } else {
+            complete = false;
         }
     }
-    return false;
+    return complete;
 }
 
 // PictureViewerApplication implementation
@@ -148,7 +145,7 @@ Application::Application(int &argc, char **argv)
     diag::log(QStringLiteral("Qt %1, %2").arg(QLatin1String(qVersion()), QSysInfo::prettyProductName()));
 
     if (!installCzechQtTranslation(*m_qtApplication)) {
-        diag::log(QStringLiteral("český překlad Qt (qtbase_cs) nenalezen"));
+        diag::log(QStringLiteral("český překlad Qt se nenačetl"));
     }
 
     // Hlídač zamrznutí UI vlákna: tikne po 100 ms, větší mezera = UI bylo blokované.
