@@ -217,6 +217,7 @@ private:
     // přesun, navigace.
     void setupMenu(const QList<QAction *> &panelToggles);
     void setupThumbnailCacheMenu(QMenu *settingsMenu);
+    void clearThumbnailCache(QAction *clearAction);
     void startStartupCleanups();
     void copyShownImage();
     void zoomShownContent(bool zoomIn);

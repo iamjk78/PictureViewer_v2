@@ -47,7 +47,7 @@
 #include "core/FileNaming.hpp"
 #include <QDesktopServices>
 #include <QElapsedTimer>
-#include <QDirIterator>
+#include <QFuture>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QEvent>
@@ -423,10 +423,13 @@ MainWindow::MainWindow(QWidget *parent)
 
 void MainWindow::startStartupCleanups()
 {
-    // Vyčistit cache náhledů pokud překročila limit (500 MB)
-    // Na pozadí: projít stovky MB cache (i na síti) by zdrželo start.
-    QThreadPool::globalInstance()->start([dir = m_settingsManager->effectiveThumbnailCacheDir()] {
+    // Úklid cache náhledů a starých snímků. Na pozadí: procházení disku (cache
+    // může ležet i na síti) by zdrželo start.
+    QThreadPool::globalInstance()->start([dir = m_settingsManager->effectiveThumbnailCacheDir(),
+                                          profiles = m_profileManager->profiles()] {
         ThumbnailCacheManager::cleanupIfNeeded(dir);
+        ThumbnailCacheManager::removeLegacyLayout(QFileInfo(dir).absolutePath(), profiles);
+        pruneOldScreenshots();
     });
 }
 
@@ -1562,10 +1565,14 @@ void MainWindow::setupThumbnailCacheMenu(QMenu *settingsMenu)
     cacheSizeAction->setEnabled(false);
     connect(cacheMenu, &QMenu::aboutToShow, this, [this, cacheSizeAction] {
         const QString cacheDir = m_settingsManager->effectiveThumbnailCacheDir();
-        qint64 sizeBytes = ThumbnailCacheManager::calculateCacheSize(cacheDir);
-        double sizeMB = sizeBytes / (1024.0 * 1024.0);
-        cacheSizeAction->setText(tr("Aktuální velikost cache: %1 MB")
-                                     .arg(QString::number(sizeMB, 'f', 1)));
+        cacheSizeAction->setText(tr("Aktuální velikost cache: …"));
+        ThumbnailCacheManager::usageAsync(cacheDir).then(this, [this, cacheSizeAction, cacheDir](CacheUsage usage) {
+            // Mezitím přepnutý profil má jinou cache.
+            if (cacheDir == m_settingsManager->effectiveThumbnailCacheDir()) {
+                cacheSizeAction->setText(tr("Aktuální velikost cache: %1 MB")
+                    .arg(QString::number(usage.bytes / (1024.0 * 1024.0), 'f', 1)));
+            }
+        });
     });
 
     cacheMenu->addSeparator();
@@ -1603,42 +1610,51 @@ void MainWindow::setupThumbnailCacheMenu(QMenu *settingsMenu)
                                    .arg(m_settingsManager->effectiveThumbnailCacheDir()));
     });
 
-    cacheMenu->addAction(tr("Vymazat cache…"), this, [this] {
-        const QString cacheDir = m_settingsManager->effectiveThumbnailCacheDir();
-        QDir dir(cacheDir);
-        if (!dir.exists()) {
-            QMessageBox::information(this, QString(),
-                                     tr("Cache je prázdná, není co mazat."));
+    QAction *clearAction = cacheMenu->addAction(tr("Vymazat cache…"));
+    connect(clearAction, &QAction::triggered, this, [this, clearAction] {
+        clearThumbnailCache(clearAction);
+    });
+}
+
+// Počítání i mazání běží na pozadí; po zavření okna se pokračování zahodí
+// (kontext this). Akce je po tu dobu vypnutá, ať se mazání nespustí dvakrát.
+void MainWindow::clearThumbnailCache(QAction *clearAction)
+{
+    const QString cacheDir = m_settingsManager->effectiveThumbnailCacheDir();
+    clearAction->setEnabled(false);
+    m_statusLabel->setText(tr("Zjišťuji velikost cache miniatur…"));
+    ThumbnailCacheManager::usageAsync(cacheDir).then(this, [this, clearAction, cacheDir](CacheUsage usage) {
+        clearAction->setEnabled(true);
+        // Zavírání, hromadná operace nebo jiný profil: dotaz už nedává smysl.
+        if (m_shuttingDown || m_batchRunning
+            || cacheDir != m_settingsManager->effectiveThumbnailCacheDir()) {
             return;
         }
-
-        // Spočítat velikost a počet souborů
-        qint64 totalBytes = ThumbnailCacheManager::calculateCacheSize(cacheDir);
-        int fileCount = 0;
-        QDirIterator it(cacheDir, QDir::Files, QDirIterator::Subdirectories);
-        while (it.hasNext()) {
-            it.next();
-            ++fileCount;
+        if (usage.files == 0) {
+            m_statusLabel->setText(tr("Cache je prázdná, není co mazat."));
+            QMessageBox::information(this, QString(), tr("Cache je prázdná, není co mazat."));
+            return;
         }
-
         const int result = QMessageBox::question(
             this,
             tr("Vymazat cache miniatur"),
             tr("Smazat %1 souborů (%2 MB) ze složky\n%3?")
-                .arg(fileCount)
-                .arg(QString::number(totalBytes / (1024.0 * 1024.0), 'f', 1))
+                .arg(usage.files)
+                .arg(QString::number(usage.bytes / (1024.0 * 1024.0), 'f', 1))
                 .arg(cacheDir),
             QMessageBox::Yes | QMessageBox::No,
             QMessageBox::No);
         if (result != QMessageBox::Yes) {
+            m_statusLabel->setText(tr("Cache miniatur zůstala."));
             return;
         }
-
-        if (dir.removeRecursively()) {
-            m_statusLabel->setText(tr("Cache miniatur byla vymazána."));
-        } else {
-            m_statusLabel->setText(tr("Cache se nepodařilo úplně vymazat."));
-        }
+        clearAction->setEnabled(false);
+        m_statusLabel->setText(tr("Mažu cache miniatur…"));
+        ThumbnailCacheManager::clearAsync(cacheDir).then(this, [this, clearAction](bool ok) {
+            clearAction->setEnabled(true);
+            m_statusLabel->setText(ok ? tr("Cache miniatur byla vymazána.")
+                                      : tr("Cache se nepodařilo úplně vymazat."));
+        });
     });
 }
 
