@@ -2,6 +2,7 @@
 
 #include <QMetaType>
 #include <QString>
+#include <QStringList>
 
 namespace pictureviewer {
 
@@ -54,8 +55,16 @@ public:
     // z disku, jen vyhledání pozice v seznamu.
     static FolderNavSiblings siblingsFromParentListing(const QString &currentFolder,
                                                         const QStringList &parentSubfolderNames);
+    // Z jmen podsložek z libovolného výpisu (v jakémkoli pořadí) udělá totéž, co
+    // vrací subfolderNames() — seřazené, bez "Delete".
+    static QStringList sortedSubfolderNames(QStringList names);
+
     // Abecedně první podsložka; count = celkový počet podsložek (bez "Delete").
     static FolderNavResult firstSubfolder(const QString &currentFolder);
+    // Totéž, POKUD UŽ MÁŠ seřazený seznam podsložek téhle složky (viz
+    // sortedSubfolderNames()) — bez čtení z disku.
+    static FolderNavResult firstSubfolderFromListing(const QString &currentFolder,
+                                                     const QStringList &subfolderNames);
     // Rodičovská složka; count je vždy 0 (na kořeni disku) nebo 1.
     static FolderNavResult parentFolder(const QString &currentFolder);
 };

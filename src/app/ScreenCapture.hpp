@@ -32,6 +32,8 @@ QString makeScreenshotPath();
 
 // Smaže snímky starší než maxAgeHours. Snímky jsou dočasné (pro trvalé uložení
 // slouží Uložit jako), takže bez úklidu by se ve složce hromadily donekonečna.
+// Prochází disk — při startu volat na pozadí.
 void pruneOldScreenshots(int maxAgeHours = 24);
+void pruneOldScreenshots(const QString &dir, int maxAgeHours = 24);
 
 } // namespace pictureviewer

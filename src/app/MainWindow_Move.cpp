@@ -26,7 +26,6 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QHBoxLayout>
 #include <QIcon>
 #include <QInputDialog>
 #include <QLabel>
@@ -100,29 +99,7 @@ void MainWindow::setupMoveToolbar()
 
 void MainWindow::refreshMoveButtons()
 {
-    QAction *oldContainerAction = nullptr;
-    for (QAction *action : m_moveToolbar->actions()) {
-        QWidget *widget = m_moveToolbar->widgetForAction(action);
-        if (widget && widget->objectName() == "moveButtonsContainer") {
-            oldContainerAction = action;
-            break;
-        }
-    }
-
-    for (QPushButton *btn : m_moveButtons) {
-        btn->deleteLater();
-    }
     m_moveButtons.clear();
-
-    if (oldContainerAction) {
-        removeToolbarContainer(m_moveToolbar, oldContainerAction);
-    }
-
-    QWidget *newContainer = new QWidget(this);
-    newContainer->setObjectName("moveButtonsContainer");
-    QHBoxLayout *layout = new QHBoxLayout(newContainer);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(4);
 
     const QList<MoveButtonInfo> buttons = m_settingsManager->moveButtons();
 
@@ -130,6 +107,7 @@ void MainWindow::refreshMoveButtons()
         QPushButton *btn = new QPushButton(info.name);
         btn->setFlat(false);
         btn->setToolTip(shownName(info.folder));
+        btn->setAccessibleName(tr("Přesunout do: %1").arg(info.name));
 
         const QColor color(info.color.isEmpty() ? defaultItemColor() : info.color);
         const QString textColor = color.lightness() > 128 ? "#000000" : "#FFFFFF";
@@ -144,6 +122,9 @@ void MainWindow::refreshMoveButtons()
             "  font-weight: bold;"
             "  font-size: 14px;"
             "  min-height: 30px;"
+            "}"
+            "QPushButton:focus {"
+            "  border-color: palette(highlight);"
             "}"
             "QPushButton:pressed {"
             "  border: 3px solid #333;"
@@ -166,18 +147,16 @@ void MainWindow::refreshMoveButtons()
             menu.exec(QCursor::pos());
         });
 
-        layout->addWidget(btn);
         m_moveButtons[info.id] = btn;
     }
 
-    layout->addStretch();
-
-    QList<QAction*> actions = m_moveToolbar->actions();
-    if (actions.size() >= 2) {
-        m_moveToolbar->insertWidget(actions.at(1), newContainer);
-    } else {
-        addToolbarContent(m_moveToolbar, newContainer);
+    // Pořadí podle nastavení, ne podle id v mapě.
+    QList<QPushButton *> ordered;
+    for (const MoveButtonInfo &info : buttons) {
+        ordered.append(m_moveButtons.value(info.id));
     }
+    replaceToolbarButtons(m_moveToolbar, QStringLiteral("move"), ordered,
+                          firstSeparator(m_moveToolbar));
 }
 
 void MainWindow::onMoveButtonAdd()

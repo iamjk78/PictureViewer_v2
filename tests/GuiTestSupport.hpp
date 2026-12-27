@@ -278,8 +278,7 @@ inline int loadedThumbnails(const ThumbnailPanel &panel)
 inline void removeTestConfig()
 {
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
-    if (dir.contains(QLatin1String("qttest"))
-        && dir.contains(QLatin1String("PictureViewerGuiTest"))) {
+    if (dir.contains(QLatin1String("PictureViewerGuiTest"))) {
         QDir(dir).removeRecursively();
     }
 }
@@ -302,6 +301,10 @@ inline void setupTestConfig()
 template <typename Test>
 int runGuiTests(int argc, char *argv[])
 {
+    // Okna testů se nesmí ukázat na obrazovce, ani když se program spustí přímo.
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+    }
     int appArgc = 1;
     QApplication app(appArgc, argv);
     Test test;

@@ -8,9 +8,9 @@ Multiplatformní prohlížeč obrázků a PDF napsaný v C++20 / Qt6. Aktuální
 
 ## Funkce
 
-- Procházení obrázků ve složce — seznam formátů se odvozuje z nainstalovaných
-  Qt pluginů (JPG, PNG, GIF, BMP, WEBP, TIFF a podle prostředí i HEIC, HEIF,
-  SVG, JP2…)
+- Procházení obrázků ve složce — JPG, PNG, GIF, BMP, WEBP, TIFF, SVG a další
+  formáty z nainstalovaných Qt image pluginů; HEIC a HEIF jen tam, kde je
+  systém poskytuje
 - **Animované GIFy** přehrávané přes QMovie
 - **Dokumenty** — Word, Excel a PowerPoint (na macOS přes Quick Look, na
   Windows přes nainstalovaný Microsoft Office, až po stisku tlačítka Zobrazit náhled), dále HTML, TXT, CSV, JSON, Markdown a uložené
@@ -105,12 +105,15 @@ Multiplatformní prohlížeč obrázků a PDF napsaný v C++20 / Qt6. Aktuální
 - **Hromadné operace ukazují průběh** — mazání nebo přesun mnoha souborů
   najednou zobrazí okno s průběhem a Zrušit a upozorní, když se složka ještě
   načítá
-- **Inline přehrávač videa** (Qt Multimedia) — MP4, MKV, MOV, WebM a další přímo v okně aplikace;
-  přehrávání v nekonečné smyčce; zoom (+/-), posun myší, fullscreen, posun šipkami,
+- **Inline přehrávač videa** (Qt Multimedia, FFmpeg backend dodávaný s Qt) — přehrává přímo
+  v okně aplikace; podporované přípony: `.mp4`, `.mkv`, `.avi`, `.mov`, `.ts`, `.mpg`,
+  `.mpeg`, `.webm`, `.wmv`, `.m4v`, `.flv`, `.f4v`, `.m2ts`, `.mts`, `.3gp`, `.3g2`,
+  `.divx`, `.asf`; přehrávání v nekonečné smyčce; zoom (+/-), posun myší, fullscreen, posun šipkami,
   hlasitost, buffer overlay; metadata (velikost, rozlišení, délka, datový tok) i
   pořadí/celkový počet souborů ve složce ve status baru
-- **Automatické aktualizace** — Nápověda → Zkontrolovat aktualizace… stáhne nové
-  vydání z GitHubu, ověří SHA256 a na Windows rovnou nainstaluje
+- **Kontrola aktualizací** — Nápověda → Zkontrolovat aktualizace… hledá novější vydání na GitHubu
+  (i potichu po startu). Na Windows aplikace stáhne instalátor, ověří SHA256 a nainstaluje ho;
+  na macOS jen otevře stránku s vydáním, nový .dmg si stáhneš ručně
 - **Pamatování velikosti okna** — obnoví polohu a velikost; při jiném rozlišení
   obrazovky se spustí v předvolené velikosti
 - **Jednotný vzhled toolbarů** — vlastní barevné ikony, jednotná velikost tlačítek,
@@ -119,75 +122,77 @@ Multiplatformní prohlížeč obrázků a PDF napsaný v C++20 / Qt6. Aktuální
   nabídne „Spustit další“, které otevře novou instanci i přes to, že už jedna běží
 - Jednotkové testy jádra (Qt Test)
 
-## Buildování
+## Instalace
+
+Hotová vydání najdeš na stránce [Releases](https://github.com/iamjk78/PictureViewer_v2/releases):
+
+- **Windows**: `PictureViewer-Setup.exe`, instalátor.
+- **macOS**: `PictureViewer-<verze>-macOS-arm64.dmg`. Je sestavený jen pro Apple Silicon
+  (Mac s Intelem: sestav ze zdrojových kódů) a není podepsaný vývojářským certifikátem,
+  takže macOS při prvním spuštění blokuje:
+  - **macOS 15 (Sequoia) a novější**: zkus aplikaci jednou otevřít; bude zablokována. Pak otevři
+    **Nastavení systému → Soukromí a zabezpečení**, u hlášky o PictureViewer klikni na
+    **Přesto otevřít** a potvrď heslem správce.
+  - **macOS 14**: klikni pravým tlačítkem na aplikaci a zvol **Otevřít**.
 
 ### Požadavky
 
-Všechny platformy:
-- **CMake** 3.21+ ([cmake.org](https://cmake.org))
-- **Qt 6.5+** ([qt.io](https://www.qt.io/download))
+- **macOS**: 14.4 nebo novější, Apple Silicon nebo Intel
+- **Windows**: Windows 10 verze 1809 nebo novější, nebo Windows 11; 64bitový
+
+## Buildování ze zdrojových kódů
+
+### Požadavky
+
+- **Qt 6.12.1 nebo novější** z oficiálního instalátoru Qt, s moduly **Qt PDF**,
+  **Qt Multimedia** a **Qt Image Formats**
+- **CMake 3.21** nebo novější ([cmake.org](https://cmake.org))
+- **Kompilátor s C++20**: Xcode Command Line Tools na macOS; Visual Studio 2022 s úlohou
+  „Desktop development with C++“ na Windows
+
+Qt z Homebrew se hodí pro vývoj na macOS, ale nedokáže přehrát MKV, WebM, WMV, FLV a AVI.
 
 ### macOS
 
 ```bash
-# Instalace Qt (přes Homebrew)
-brew install qt
+# Konfigurace; cestu nahraď svou instalací Qt (např. ~/Qt/6.12.1/macos)
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH="$HOME/Qt/6.12.1/macos"
 
 # Build
-mkdir build && cd build
-cmake .. -DCMAKE_BUILD_TYPE=Release
-cmake --build . --parallel
-
-# Spuštění
-./PictureViewer.app/Contents/MacOS/PictureViewer
+cmake --build build --parallel
 
 # Jednotkové testy
-ctest --output-on-failure
-```
+ctest --test-dir build --parallel 4 --output-on-failure
 
-**Poznámka**: Pokud máš Qt nainstalovanou na jinou cestu, použij:
-```bash
-cmake .. -DCMAKE_PREFIX_PATH=/path/to/Qt/6.5.3 -DCMAKE_BUILD_TYPE=Release
+# Spuštění
+./build/PictureViewer.app/Contents/MacOS/PictureViewer
 ```
 
 ### Windows
 
-#### 1. Instalace závislostí
-
-**Visual Studio 2022** (Community Edition je free)
-- Stáhni z [microsoft.com](https://visualstudio.microsoft.com)
-- Při instalaci vyber "Desktop development with C++"
-
-**CMake**
-- Stáhni z [cmake.org](https://cmake.org)
-- Instaluj běžným .exe installerem
-
-**Qt 6.5.3+**
-- Stáhni Qt Online Installer z [qt.io](https://www.qt.io/download)
-- Spusť instalátor
-- Vyber: Qt → 6.5.3 (nebo novější) → MSVC 2022 64-bit
-- Zapamatuj si instalační cestu (např. `C:\Qt\6.5.3`)
-
-#### 2. Build v PowerShellu nebo cmd
-
 ```powershell
 git clone https://github.com/iamjk78/PictureViewer_v2.git
 cd PictureViewer_v2
-mkdir build
-cd build
 
-# Nahraď C:\Qt\6.5.3 svou cestou k Qt instalaci
-cmake .. -G "Visual Studio 17 2022" -A x64 `
-  -DCMAKE_PREFIX_PATH="C:\Qt\6.5.3\msvc2019_64" `
-  -DCMAKE_BUILD_TYPE=Release
+# Nahraď C:\Qt\6.12.1 svou cestou k Qt instalaci
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+  -DCMAKE_PREFIX_PATH="C:\Qt\6.12.1\msvc2022_64"
 
-cmake --build . --config Release --parallel
+cmake --build build --config Release --parallel
+
+# Jednotkové testy
+ctest --test-dir build --build-config Release --parallel 4 --output-on-failure
+
+# Spuštění
+.\build\Release\PictureViewer.exe
 ```
 
-#### 3. Spuštění
+Spustitelný soubor si nenese Qt DLL a pluginy. Chceš-li ho spustit mimo vývojové prostředí
+Qt, zkopíruj je vedle něj pomocí `windeployqt`:
 
 ```powershell
-.\Release\PictureViewer.exe
+C:\Qt\6.12.1\msvc2022_64\bin\windeployqt.exe --release --no-translations build\Release\PictureViewer.exe
 ```
 
 ---
@@ -210,6 +215,9 @@ cmake --build . --config Release --parallel
 | `Space` | Přehrát / pauza (ve videu) |
 | `+` / `-` | Zoom (obrázky i video) |
 | `0` / `Space` | Originální velikost / přizpůsobit oknu |
+| `Ctrl+O` (`⌘O` na macOS) | Otevřít soubor |
+| `Ctrl+Shift+O` (`⌘⇧O` na macOS) | Otevřít složku |
+| `Ctrl+T` (`⌘T` na macOS) | Zobrazit / skrýt postranní panely |
 | `Esc` | Zrušit ořez / konec fullscreenu / zrušit načítání složky, jinak zavřít |
 
 Pravým tlačítkem nad obrázkem se otevře kontextové menu (Zobrazit ve Finderu,
@@ -241,6 +249,13 @@ Projekt je napsaný v C++20 s Qt6 frameworkem. Architektura:
 - `src/core/` — logika bez GUI
 - `src/workers/` — asynchronní úlohy (FolderScanWorker, ThumbnailWorker)
 - `tests/` — jednotkové testy jádra (Qt Test), spustitelné přes `ctest`
+
+---
+
+## Licence
+
+PictureViewer je vydán pod licencí MIT (viz [LICENSE](LICENSE)). Licence třetích stran
+jsou v [licenses/](licenses/).
 
 ---
 

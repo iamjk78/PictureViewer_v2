@@ -25,8 +25,12 @@ struct ListedFile {
 //
 // Vrací false, když se složku nepodařilo otevřít nebo čtení selhalo (i uprostřed
 // výpisu) — volající pak nesmí výsledek považovat za úplný.
+//
+// onSubfolder (nepovinné) dostane z téhož čtení jména viditelných podsložek,
+// stejných jako QDir::Dirs | QDir::NoDotAndDotDot (včetně odkazů na složky).
 bool listFilesBulk(const QString &directory,
-                   const std::function<bool(const ListedFile &)> &onFile);
+                   const std::function<bool(const ListedFile &)> &onFile,
+                   const std::function<void(const QString &)> &onSubfolder = {});
 
 // Vynutí záložní cestu (QDirIterator) — pro testy.
 void setBulkListingDisabledForTesting(bool disabled);
