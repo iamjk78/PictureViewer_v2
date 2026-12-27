@@ -375,7 +375,6 @@ private:
     // Složka se ještě načítá — hromadná operace poběží nad neúplným seznamem a
     // soupeří se skenem o stejné spojení. Zeptá se, jestli přesto pokračovat.
     bool confirmBatchWhileLoading(const QString &verb, int count);
-    static QString filesPhrase(int count);   // "5 souborů" / "3 soubory"
     bool m_scanRunning = false;              // sken složky ještě neskončil
     void onMoveCompanionToggled(bool checked);
 
@@ -694,8 +693,9 @@ private:
     // defaultBaseName: přebije název odvozený z originalPath (prázdné =
     // původní chování). Používá se pro snímek obrazovky, který žádný
     // "originál" nemá — viz onSaveAsImage().
-    QString runSaveAsDialog(const QString &originalPath, const QString &targetExtension,
-                            const QString &defaultBaseName = QString());
+    // offerFormats: uživatel si vybere formát obrázku, proposedExtension je předvolený.
+    QString runSaveAsDialog(const QString &originalPath, const QString &proposedExtension,
+                            const QString &defaultBaseName = QString(), bool offerFormats = false);
 };
 
 } // namespace pictureviewer

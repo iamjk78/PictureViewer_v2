@@ -23,6 +23,8 @@
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
+#include <QSet>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QDebug>
 #include <QStandardPaths>
@@ -44,6 +46,8 @@
 #include <QScreen>
 #include <QCursor>
 #include "core/DiagLog.hpp"
+#include "core/ImageSaveFormat.hpp"
+#include "core/CzechPlural.hpp"
 #include "core/FileNaming.hpp"
 #include <QDesktopServices>
 #include <QElapsedTimer>
@@ -246,7 +250,7 @@ MainWindow::MainWindow(QWidget *parent)
                         .arg(m_currentIndex + 1)
                         .arg(m_imagePaths.size());
                 }
-                m_statusLabel->setText(text);
+                setFileStatus(text);
             });
 
     // Debounce spuštění videa — viz komentář u m_videoSwitchTimer v MainWindow.hpp.
@@ -1129,15 +1133,6 @@ void MainWindow::stopSlideshowIfRunning()
     m_toggleSlideshowAction->setToolTip(tr("Spustit slideshow (S)"));
 }
 
-QString MainWindow::filesPhrase(int count)
-{
-    // České skloňování: 1 soubor, 2–4 soubory, 5+ souborů.
-    if (count == 1) {
-        return tr("1 soubor");
-    }
-    return count >= 5 ? tr("%1 souborů").arg(count) : tr("%1 soubory").arg(count);
-}
-
 bool MainWindow::confirmBatchWhileLoading(const QString &verb, int count)
 {
     if (!m_scanRunning) {
@@ -1146,7 +1141,7 @@ bool MainWindow::confirmBatchWhileLoading(const QString &verb, int count)
     QMessageBox box(QMessageBox::Warning, tr("Složka se ještě načítá"),
                     tr("Složka se ještě načítá — seznam souborů není úplný a na pomalém "
                        "úložišti bude tato operace výrazně pomalejší.\n\n"
-                       "Opravdu chceš teď %1 %2?").arg(verb, filesPhrase(count)),
+                       "Opravdu chceš teď %1 %2?").arg(verb, fileCountText(count)),
                     QMessageBox::NoButton, this);
     QPushButton *proceed = box.addButton(tr("Pokračovat"), QMessageBox::AcceptRole);
     QPushButton *cancel = box.addButton(tr("Zrušit"), QMessageBox::RejectRole);
@@ -1160,7 +1155,7 @@ bool MainWindow::showDeleteConfirmationDialog(int count)
     QString title;
     QString message;
 
-    const QString files = filesPhrase(count);
+    const QString files = fileCountText(count);
 
     if (m_settingsManager->enableDeleteImage()) {
         title = count > 1 ? tr("Smazat soubory") : tr("Smazat obrázek");
@@ -1185,8 +1180,8 @@ bool MainWindow::showDeleteConfirmationDialog(int count)
     return result == QMessageBox::Yes;
 }
 
-QString MainWindow::runSaveAsDialog(const QString &originalPath, const QString &targetExtension,
-                                    const QString &defaultBaseName)
+QString MainWindow::runSaveAsDialog(const QString &originalPath, const QString &proposedExtension,
+                                    const QString &defaultBaseName, bool offerFormats)
 {
     // Snímek pořízený bez otevřené složky žádný originál nemá — nabídnout
     // systémovou složku Obrázky, ne pracovní adresář procesu.
@@ -1208,6 +1203,26 @@ QString MainWindow::runSaveAsDialog(const QString &originalPath, const QString &
     layout->addWidget(nameLabel);
     auto *nameEdit = new QLineEdit(origBase, &dlg);
     layout->addWidget(nameEdit);
+
+    QComboBox *formatCombo = nullptr;
+    if (offerFormats) {
+        layout->addWidget(new QLabel(tr("Formát:"), &dlg));
+        formatCombo = new QComboBox(&dlg);
+        formatCombo->setAccessibleName(tr("Formát"));
+        QSet<QByteArray> offered;
+        for (const QString &extension : {proposedExtension, QStringLiteral("jpg"), QStringLiteral("png"),
+                                         QStringLiteral("webp"), QStringLiteral("tiff"), QStringLiteral("bmp")}) {
+            QByteArray format = writableFormatForPath(QStringLiteral("x.") + extension);
+            if (format == "tif") {
+                format = "tiff";
+            }
+            if (!format.isEmpty() && !offered.contains(format)) {
+                offered.insert(format);
+                formatCombo->addItem(QString::fromLatin1(format).toUpper(), extension);
+            }
+        }
+        layout->addWidget(formatCombo);
+    }
 
     layout->addSpacing(8);
 
@@ -1247,6 +1262,8 @@ QString MainWindow::runSaveAsDialog(const QString &originalPath, const QString &
     if (dlg.exec() != QDialog::Accepted || selectedDir.isEmpty()) {
         return {};
     }
+    const QString targetExtension = formatCombo != nullptr ? formatCombo->currentData().toString()
+                                                           : proposedExtension;
 
     // Sestavit cílovou cestu — odstranit případnou příponu ze vstupu, pokud
     // odpovídá cílové (jinak jde o tečku jako součást názvu, ne příponu —

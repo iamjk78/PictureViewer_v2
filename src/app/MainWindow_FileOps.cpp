@@ -413,12 +413,12 @@ void MainWindow::cancelScan()
         m_currentFolder = m_folderBeforeScan;
         m_requestedFile.clear();
         refreshFolderNavData();
-        m_statusLabel->setText(tr("Načítání složky zrušeno."));
         // Vrátit zobrazení na soubor původní složky (po displayPathEarly je v okně
         // soubor z té zrušené).
         if (m_indexBeforeScan >= 0 && m_indexBeforeScan < m_imagePaths.size()) {
             showScannedImage(m_indexBeforeScan, m_reloadedPath);
         }
+        m_statusLabel->setText(tr("Načítání složky zrušeno."));
     } else {
         m_requestedFile.clear();
         m_statusLabel->setText(
@@ -2412,8 +2412,7 @@ bool MainWindow::saveImageToPath(const QString &targetPath, const QImage &image,
     if (format.isEmpty()) {
         QMessageBox::warning(this, tr("Nelze uložit"),
             tr("Formát souboru %1 aplikace zapisovat neumí, originál zůstal beze změny. "
-               "Použijte Uložit jako — obrázek se uloží jako JPEG, průhledný jako PNG. Jiný "
-               "formát zvolíte ve Změnit velikost a formát.").arg(shownName(QFileInfo(targetPath).fileName())));
+               "Použijte Uložit jako a vyberte jiný formát.").arg(shownName(QFileInfo(targetPath).fileName())));
         return false;
     }
     if (QFile::exists(targetPath) && QImageReader(targetPath).imageCount() > 1) {
@@ -2493,7 +2492,8 @@ void MainWindow::onSaveImage()
     } else if (msgBox.clickedButton() == saveAsButton) {
         const QString suffix = proposedSaveSuffix(currentPath, image);
         const QString targetPath =
-            runSaveAsDialog(currentPath, suffix, proposedSaveBaseName(currentPath, suffix));
+            runSaveAsDialog(currentPath, suffix, proposedSaveBaseName(currentPath, suffix),
+                            /*offerFormats=*/true);
         if (!targetPath.isEmpty() && !image.isNull() && saveImageToPath(targetPath, image)) {
             const QString targetDir = QFileInfo(targetPath).absolutePath();
             m_requestedFile = targetPath;
@@ -2561,7 +2561,8 @@ void MainWindow::onSaveAsImage()
               QDateTime::currentDateTime().toString(QStringLiteral("HH-mm dd.MM.yyyy")))
         : proposedSaveBaseName(currentPath, outputSuffix);
 
-    const QString targetPath = runSaveAsDialog(currentPath, outputSuffix, defaultBaseName);
+    const QString targetPath = runSaveAsDialog(currentPath, outputSuffix, defaultBaseName,
+                                               /*offerFormats=*/true);
     if (!targetPath.isEmpty() && !image.isNull() && saveImageToPath(targetPath, image)) {
         const QString targetDir = QFileInfo(targetPath).absolutePath();
         m_requestedFile = targetPath;

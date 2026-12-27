@@ -95,16 +95,6 @@ QSize shownSize(const MainWindow &window)
     return window.findChild<ImageView *>()->displayedImage().size();
 }
 
-void dropFolder(MainWindow &window, const QString &dir)
-{
-    QMimeData mime;
-    mime.setUrls({QUrl::fromLocalFile(dir)});
-    QDragEnterEvent enter(QPoint(5, 5), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
-    QCoreApplication::sendEvent(&window, &enter);
-    QDropEvent drop(QPointF(5, 5), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
-    QCoreApplication::sendEvent(&window, &drop);
-}
-
 void showCapture(MainWindow &window)
 {
     auto *view = window.findChild<ImageView *>();
@@ -200,7 +190,7 @@ private slots:
     {
         QTest::addColumn<QString>("action");
         for (const char *action : {"right", "left", "last", "first", "click", "slideshow", "reload",
-                                   "openFile", "drop", "deleteOthers", "playVideo", "images", "documents"}) {
+                                   "openFile", "drop", "deleteOthers", "images", "documents"}) {
             QTest::newRow(action) << QString::fromLatin1(action);
         }
     }
@@ -259,10 +249,6 @@ private slots:
             panel->item(panel->count() - 1)->setSelected(true);
             QTest::keyClick(&window, Qt::Key_D);
             QCOMPARE(files().size(), 5);
-        } else if (action == "playVideo") {
-            QTest::keyClick(&window, Qt::Key_G);
-            QCOMPARE(window.findChild<QStackedWidget *>()->currentWidget(),
-                     window.findChild<ImageView *>());
         } else if (action == "images") {
             images->trigger();
             QVERIFY(images->isChecked());

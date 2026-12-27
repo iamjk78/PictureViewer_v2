@@ -266,7 +266,7 @@ void MainWindow::setupToolbar()
 
     m_saveAsAction = new QAction(QIcon(QStringLiteral(":/icons/icon_save_as.png")), QString(), this);
     m_saveAsAction->setText(tr("Uložit jako…"));
-    m_saveAsAction->setToolTip(tr("Uložit jako nový soubor (obrázek jako JPEG, video jako kopie pod novým názvem)"));
+    m_saveAsAction->setToolTip(tr("Uložit jako nový soubor (obrázek ve zvoleném formátu, video jako kopie)"));
     m_saveAsAction->setEnabled(false);
     connect(m_saveAsAction, &QAction::triggered, this, &MainWindow::onSaveAsImage);
 
@@ -904,10 +904,6 @@ void MainWindow::onPlayVideo()
 
     if (isCloudOnly(videoPath)) {
         m_statusLabel->setText(tr("Video je jen v cloudu — nejdřív ho stáhněte."));
-        return;
-    }
-
-    if (!revertEdits()) {
         return;
     }
 

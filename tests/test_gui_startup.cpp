@@ -1623,13 +1623,10 @@ private slots:
         QTest::qWait(300);
 
         for (const QString name : {"B", "C"}) {
-            QMimeData mime;
-            mime.setUrls({QUrl::fromLocalFile(root.filePath(name))});
-            QDropEvent drop(QPointF(5, 5), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
-            QCoreApplication::sendEvent(&window, &drop);
+            dropFolder(window, root.filePath(name));
         }
         QTest::keyClick(&window, Qt::Key_Escape);
-        QVERIFY(statusMentions(window, QStringLiteral("zrušeno")) || panel->count() == 3);
+        QVERIFY(statusMentions(window, QStringLiteral("zrušeno")));
         QTest::keyClick(&window, Qt::Key_F5);
         QTest::qWait(500);
         QCOMPARE(panel->count(), 3);
@@ -1907,10 +1904,7 @@ private slots:
         auto *panel = window.findChild<ThumbnailPanel *>();
         QTRY_COMPARE(panel->count(), 3);
         QTest::qWait(300);
-        QMimeData mime;
-        mime.setUrls({QUrl::fromLocalFile(empty.path())});
-        QDropEvent drop(QPointF(5, 5), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
-        QCoreApplication::sendEvent(&window, &drop);
+        dropFolder(window, empty.path());
         clickMessageBoxButtonSoon(QStringLiteral("&Yes"), 500);
         QTest::keyClick(&window, Qt::Key_D);
         QTest::qWait(100);
