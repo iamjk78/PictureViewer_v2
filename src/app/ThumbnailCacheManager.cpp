@@ -1,5 +1,9 @@
 #include "app/ThumbnailCacheManager.hpp"
 
+#include "core/DiagLog.hpp"
+
+#include "core/ImageSaveFormat.hpp"
+
 #include "workers/ThumbnailWorker.hpp"
 #include "workers/VideoThumbnailWorker.hpp"
 
@@ -135,6 +139,24 @@ void ThumbnailCacheManager::cleanupIfNeeded(const QString &cacheDir)
         if (QFile::remove(f.path)) {
             totalSize -= f.size;
         }
+    }
+}
+
+void ThumbnailCacheManager::store(const QString &cacheDir, const QString &cacheFile,
+                                  const QImage &thumbnail)
+{
+    const QString folder = QFileInfo(cacheFile).absolutePath();
+    // Podruhé: společnou nadřazenou složku mohlo ve stejné chvíli zakládat jiné
+    // vlákno a ve Windows pak jedno z volání selže.
+    if (!QDir().mkpath(folder) && !QDir().mkpath(folder)) {
+        diag::log(QStringLiteral("cache náhledů: nejde založit složku %1").arg(folder));
+        return;
+    }
+    // JPEG pro fotky (10–20 kB), PNG jen při průhlednosti
+    if (saveImageAtomically(thumbnail, cacheFile, thumbnail.hasAlphaChannel() ? "PNG" : "JPG", 90)) {
+        noteCacheWrite(cacheDir, cacheFile);
+    } else {
+        diag::log(QStringLiteral("cache náhledů: zápis selhal %1").arg(cacheFile));
     }
 }
 

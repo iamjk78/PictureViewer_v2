@@ -445,11 +445,7 @@ void VideoThumbnailWorker::saveToCache(const QString &path, const QImage &image)
     if (!cacheUsable() || image.isNull()) {
         return;
     }
-    const QString cf = cacheFilePath(path);
-    QDir().mkpath(QFileInfo(cf).absolutePath());
-    if (saveImageAtomically(image, cf, "JPG", 90)) {
-        ThumbnailCacheManager::noteCacheWrite(m_diskCacheDir, cf);
-    }
+    ThumbnailCacheManager::store(m_diskCacheDir, cacheFilePath(path), image);
 }
 
 } // namespace pictureviewer

@@ -3,6 +3,8 @@
 
 #include "GuiTestSupport.hpp"
 
+#include <QtConcurrent>
+
 #include "app/ScreenCapture.hpp"
 #include "app/ThumbnailCacheManager.hpp"
 #include "core/DiagLog.hpp"
@@ -256,6 +258,25 @@ private slots:
             QVERIFY(!QFile::exists(log(i)));
         }
         QVERIFY(ThumbnailCacheManager::usage(dir.path()).bytes <= 50 * mb);
+    }
+
+    // Prázdná cache: první náhledy zakládají tytéž složky z více vláken najednou.
+    void store_worksWhenSeveralThreadsCreateTheFolders()
+    {
+        QImage image(20, 20, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        for (int round = 0; round < 30; ++round) {
+            QTemporaryDir dir;
+            const QString cache = dir.filePath("PictureViewerThumbs/Výchozí");
+            QStringList files;
+            for (int i = 0; i < 8; ++i) {
+                files << cache + QStringLiteral("/%1/%2.thumb").arg(i, 2, 16, QLatin1Char('0')).arg(i);
+            }
+            QtConcurrent::blockingMap(files, [&](const QString &file) {
+                ThumbnailCacheManager::store(cache, file, image);
+            });
+            QCOMPARE(cachedThumbFiles(cache), 8);
+        }
     }
 };
 

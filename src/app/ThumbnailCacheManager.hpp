@@ -3,6 +3,7 @@
 #include "core/FileStampIndex.hpp"
 
 #include <QFuture>
+#include <QImage>
 #include <QSharedPointer>
 #include <QString>
 #include <QStringList>
@@ -31,6 +32,8 @@ public:
     // neklesne na 90 % limitu. Prochází celou složku — nevolat z UI vlákna.
     static void cleanupIfNeeded(const QString &cacheDir);
 
+    // Zapíše náhled do cache (z libovolného vlákna).
+    static void store(const QString &cacheDir, const QString &cacheFile, const QImage &thumbnail);
     // Po načtení náhledu z cache (z libovolného vlákna).
     static void noteCacheHit(const QString &cacheFile);
     // Po zapsání náhledu (z libovolného vlákna). Jednou za čas spustí na pozadí
