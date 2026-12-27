@@ -301,6 +301,10 @@ inline void setupTestConfig()
 template <typename Test>
 int runGuiTests(int argc, char *argv[])
 {
+    // Okna testů se nesmí ukázat na obrazovce, ani když se program spustí přímo.
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+    }
     int appArgc = 1;
     QApplication app(appArgc, argv);
     Test test;
