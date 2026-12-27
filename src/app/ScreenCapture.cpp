@@ -28,10 +28,14 @@ QString makeScreenshotPath()
 
 void pruneOldScreenshots(int maxAgeHours)
 {
+    pruneOldScreenshots(screenshotTempDir(), maxAgeHours);
+}
+
+void pruneOldScreenshots(const QString &dir, int maxAgeHours)
+{
     const QDateTime cutoff = QDateTime::currentDateTime().addSecs(-3600LL * maxAgeHours);
-    const QDir dir(screenshotTempDir());
     const QFileInfoList entries =
-        dir.entryInfoList({QStringLiteral("screenshot_*.png")}, QDir::Files);
+        QDir(dir).entryInfoList({QStringLiteral("screenshot_*.png")}, QDir::Files);
     for (const QFileInfo &entry : entries) {
         if (entry.lastModified() < cutoff) {
             QFile::remove(entry.absoluteFilePath());
