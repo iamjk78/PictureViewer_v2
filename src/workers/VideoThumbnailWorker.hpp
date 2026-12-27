@@ -77,6 +77,7 @@ private slots:
     void onMediaStatusChanged(int status);
     void onVideoFrameChanged(const QVideoFrame &frame);
     void onTimeout();
+    void onSeekTimeout();
     void processNextIfIdle();
 
 private:
@@ -96,12 +97,15 @@ private:
     void setupPlayer();
     // Zahodí rozpracovaný přehrávač a vyrobí čistý nový (viz komentář uvnitř).
     void discardPlayer();
+    void loadCurrent();
 
     enum class State { Idle, Loading, WaitingFrame };
 
     QMediaPlayer *m_player;
     QVideoSink   *m_sink;
     QTimer       *m_timeoutTimer;
+    QTimer       *m_seekTimer;            // po skoku nepřišel snímek → vzít první
+    bool          m_seekToSample = true;
     QStringList   m_queue;
     QSet<QString> m_foreground;   // prvních N z posledního retarget()
     bool          m_currentIsTail = false;

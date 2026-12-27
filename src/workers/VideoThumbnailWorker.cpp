@@ -19,6 +19,7 @@
 namespace pictureviewer {
 
 namespace {
+constexpr int kSeekTimeoutMs = 3000;
 int g_loadTimeoutMs = 15000;   // jak dlouho se čeká na načtení jednoho videa
 }
 
@@ -31,6 +32,7 @@ VideoThumbnailWorker::VideoThumbnailWorker(bool diskCacheEnabled, QString diskCa
                                            QObject *parent)
     : QObject(parent)
     , m_timeoutTimer(new QTimer(this))
+    , m_seekTimer(new QTimer(this))
     , m_diskCacheEnabled(diskCacheEnabled)
     , m_diskCacheDir(std::move(diskCacheDir))
 {
@@ -39,6 +41,9 @@ VideoThumbnailWorker::VideoThumbnailWorker(bool diskCacheEnabled, QString diskCa
     m_timeoutTimer->setSingleShot(true);
     m_timeoutTimer->setInterval(g_loadTimeoutMs);
     connect(m_timeoutTimer, &QTimer::timeout, this, &VideoThumbnailWorker::onTimeout);
+    m_seekTimer->setSingleShot(true);
+    m_seekTimer->setInterval(kSeekTimeoutMs);
+    connect(m_seekTimer, &QTimer::timeout, this, &VideoThumbnailWorker::onSeekTimeout);
 
     m_tailPauseTimer = new QTimer(this);
     m_tailPauseTimer->setSingleShot(true);
@@ -282,10 +287,29 @@ void VideoThumbnailWorker::processNext()
     m_currentPath = m_queue.takeFirst();
     m_currentIsTail = isTail;
     m_attempted.insert(m_currentPath);
+    m_seekToSample = true;
+    loadCurrent();
+}
+
+void VideoThumbnailWorker::loadCurrent()
+{
+    m_seekTimer->stop();
     m_state = State::Loading;
     m_player->setSource(QUrl::fromLocalFile(m_currentPath));
     m_player->play();
     m_timeoutTimer->start();
+}
+
+// Za posledním klíčovým snímkem (TS s jediným) po skoku žádný obraz nepřijde —
+// načíst znovu a vzít první snímek, ať fronta nečeká celý časový limit.
+void VideoThumbnailWorker::onSeekTimeout()
+{
+    if (m_state != State::WaitingFrame) {
+        return;
+    }
+    m_seekToSample = false;
+    discardPlayer();
+    loadCurrent();
 }
 
 void VideoThumbnailWorker::onMediaStatusChanged(int rawStatus)
@@ -301,7 +325,8 @@ void VideoThumbnailWorker::onMediaStatusChanged(int rawStatus)
 
         const qint64 dur = m_player->duration();
         m_state = State::WaitingFrame;
-        if (dur > 0) {
+        if (dur > 0 && m_seekToSample) {
+            m_seekTimer->start();
             m_player->setPosition(dur / 10);
         }
     } else if (status == QMediaPlayer::InvalidMedia
