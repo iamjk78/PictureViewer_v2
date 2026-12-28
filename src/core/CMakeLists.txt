@@ -41,6 +41,10 @@ if(APPLE)
     )
 endif()
 
+if(WIN32)
+    list(APPEND CORE_SOURCES HeifImagePlugin_win.cpp)
+endif()
+
 add_library(picture_viewer_core STATIC ${CORE_SOURCES})
 target_include_directories(picture_viewer_core
     PUBLIC
@@ -52,6 +56,10 @@ target_link_libraries(picture_viewer_core
         Qt6::Gui
         Qt6::Pdf
 )
+
+if(WIN32)
+    target_link_libraries(picture_viewer_core PUBLIC ole32 windowscodecs)
+endif()
 
 # České překlady textů samotného Qt (standardní tlačítka, dialogy). Vložené do
 # programu jsou na všech platformách i v testech na stejném místě: :/i18n/*.qm

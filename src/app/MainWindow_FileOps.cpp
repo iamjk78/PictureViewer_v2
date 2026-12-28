@@ -216,7 +216,7 @@ void MainWindow::openFileDialog()
            " *.svg *.doc *.docx *.xls *.xlsx *.ppt *.pptx *.htm *.html *.txt *.csv *.json *.md"
            " *.eml *.msg"
            " *.pdf *.mp4 *.mkv *.avi *.mov *.ts *.mpg *.webm *.wmv *.m4v);;"
-           "Obrázky (*.jpg *.jpeg *.png *.gif *.bmp *.webp *.tiff *.tif);;"
+           "Obrázky (*.jpg *.jpeg *.png *.gif *.bmp *.webp *.tiff *.tif *.heic *.heif *.svg);;"
            "Videa (*.mp4 *.mkv *.avi *.mov *.ts *.mpg *.webm *.wmv *.m4v);;"
            "PDF (*.pdf);;"
            "Všechny soubory (*)")
@@ -1299,6 +1299,20 @@ void MainWindow::onImageDecoded(const QString &path, const QImage &image)
         m_imageView->clearImage();
         setContentKind(contentstate::ContentKind::None);
         setFileStatus(tr("Nepodařilo se načíst soubor: %1").arg(path));
+#ifdef Q_OS_WIN
+        const QString suffix = QFileInfo(path).suffix().toLower();
+        // V mřížce náhledů (galerie) se hláška do popředí netlačí.
+        if ((suffix == QLatin1String("heic") || suffix == QLatin1String("heif"))
+            && m_centralStack->currentWidget() == m_imageView) {
+            m_centralStack->setCurrentWidget(m_documentView);
+            m_documentView->showMessage(
+                tr("<h3>%1</h3><p>Obrázek HEIC se nepodařilo zobrazit.</p><p>Windows k tomu "
+                   "potřebují dvě rozšíření z Microsoft Store: <b>HEIF Image Extension</b> "
+                   "a <b>HEVC Video Extensions</b>. Po instalaci spusťte aplikaci znovu. Pokud je "
+                   "už máte, soubor je nejspíš poškozený.</p>")
+                    .arg(QFileInfo(path).fileName().toHtmlEscaped()));
+        }
+#endif
         return;
     }
     m_shownStamp = m_imageLoader->cachedStamp(path);

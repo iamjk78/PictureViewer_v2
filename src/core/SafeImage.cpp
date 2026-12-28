@@ -7,6 +7,12 @@
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
 
+#ifdef Q_OS_WIN
+#include <QtPlugin>
+// Tady, aby se plugin přilinkoval do všeho, co přes setImageSource() čte obrázky.
+Q_IMPORT_PLUGIN(HeifImagePlugin)
+#endif
+
 namespace pictureviewer {
 
 namespace {
