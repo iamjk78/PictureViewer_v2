@@ -327,9 +327,7 @@ jobs:
 
       # Qt dodává FFmpeg bez softwarového dekodéru AV1.
       - name: Replace avcodec in Qt
-        run: |
-          mkdir orig && cp -L "$QT_ROOT_DIR/lib/libavcodec.63.dylib" orig/   # TMP
-          python scripts/replace-avcodec.py "$QT_ROOT_DIR" avcodec/libavcodec.63.dylib
+        run: python scripts/replace-avcodec.py "$QT_ROOT_DIR" avcodec/libavcodec.63.dylib
         shell: bash
 
       - name: Build, test and package
@@ -356,11 +354,6 @@ jobs:
           pid=$!
           sleep 15
           kill "$pid"
-
-      - name: TMP benchmark
-        if: always()
-        continue-on-error: true
-        run: bash tmp-bench/run.sh
 
       - name: Upload dmg
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
