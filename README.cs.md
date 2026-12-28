@@ -9,8 +9,11 @@ Prohlížeč obrázků, videí a dokumentů pro **macOS** a **Windows** napsaný
 ## Funkce
 
 - Procházení souborů ve složce — JPG, PNG, GIF, BMP, WEBP, TIFF, SVG a další
-  formáty z nainstalovaných Qt image pluginů; HEIC a HEIF jen tam, kde je
-  systém poskytuje
+  formáty z nainstalovaných Qt image pluginů; HEIC a HEIF čte dekodér systému
+  (Windows potřebují rozšíření HEIF Image Extension a HEVC Video Extensions
+  z Microsoft Store)
+- **Výchozí aplikace pro soubory** (macOS) — v Nastavení lze určit, které typy se
+  poklepáním otevřou v PictureVieweru
 - **Animované GIFy** přehrávané přes QMovie
 - **Dokumenty** — Word, Excel a PowerPoint (na macOS přes Quick Look, na
   Windows přes nainstalovaný Microsoft Office, až po stisku tlačítka Zobrazit náhled), dále HTML, TXT, CSV, JSON, Markdown a uložené

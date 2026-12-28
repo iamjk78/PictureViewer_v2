@@ -5,6 +5,8 @@ set(APP_SOURCES
     CategoryManager.cpp
     CategoryDialogs.hpp
     CategoryDialogs.cpp
+    DefaultAppsDialog.hpp
+    DefaultAppsDialog.cpp
     DockMenu.hpp
     DocumentView.hpp
     DocumentView.cpp
@@ -59,10 +61,10 @@ set(APP_SOURCES
 )
 
 if(APPLE)
-    list(APPEND APP_SOURCES ScreenCapture_mac.mm DockMenu_mac.mm
+    list(APPEND APP_SOURCES ScreenCapture_mac.mm DockMenu_mac.mm DefaultApps_mac.mm
         QuickLookView.hpp QuickLookView_mac.mm
         WebPreviewView.hpp WebPreviewView_mac.mm)
-    set_source_files_properties(ScreenCapture_mac.mm DockMenu_mac.mm QuickLookView_mac.mm WebPreviewView_mac.mm PROPERTIES
+    set_source_files_properties(ScreenCapture_mac.mm DockMenu_mac.mm DefaultApps_mac.mm QuickLookView_mac.mm WebPreviewView_mac.mm PROPERTIES
         COMPILE_FLAGS "-x objective-c++"
     )
 else()
@@ -94,5 +96,5 @@ target_link_libraries(picture_viewer_app
 )
 
 if(APPLE)
-    target_link_libraries(picture_viewer_app PUBLIC "-framework Quartz" "-framework WebKit")
+    target_link_libraries(picture_viewer_app PUBLIC "-framework Quartz" "-framework WebKit" "-framework UniformTypeIdentifiers")
 endif()

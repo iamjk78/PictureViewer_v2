@@ -59,7 +59,7 @@ function(add_gui_test target source)
             Qt6::MultimediaWidgets
     )
     if(APPLE)
-        target_link_libraries(${target} PRIVATE "-framework Quartz" "-framework WebKit")
+        target_link_libraries(${target} PRIVATE "-framework Quartz" "-framework WebKit" "-framework UniformTypeIdentifiers")
     endif()
 endfunction()
 
@@ -82,5 +82,5 @@ endforeach()
 
 if(APPLE)
     # Testy linkují objekty aplikace napřímo, frameworky si musí přidat samy.
-    target_link_libraries(picture_viewer_tests PRIVATE "-framework Quartz" "-framework WebKit")
+    target_link_libraries(picture_viewer_tests PRIVATE "-framework Quartz" "-framework WebKit" "-framework UniformTypeIdentifiers")
 endif()

@@ -234,6 +234,9 @@ private:
     // přesun, navigace.
     void setupMenu(const QList<QAction *> &panelToggles);
     void setupThumbnailCacheMenu(QMenu *settingsMenu);
+#ifdef Q_OS_MACOS
+    void showDefaultAppsDialog();
+#endif
     void clearThumbnailCache(QAction *clearAction);
     void startStartupCleanups();
     void copyShownImage();

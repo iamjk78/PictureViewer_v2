@@ -6,6 +6,7 @@
 #include "app/ImageView.hpp"
 #include "app/MainWindow.hpp"
 #include "app/CloudDownloader.hpp"
+#include "app/DefaultAppsDialog.hpp"
 #include "app/DocumentView.hpp"
 #include "app/MetadataPanel.hpp"
 #include "app/OfficeConverter.hpp"
@@ -1571,6 +1572,14 @@ void MainWindow::setupMenu(const QList<QAction *> &panelToggles)
         m_documentTypeActions.append(action);
     }
 
+#ifdef Q_OS_MACOS
+    // Windows výchozí program změnit nedovolí, tam ho volí jen uživatel v Nastavení systému.
+    settingsMenu->addSeparator();
+    settingsMenu->addAction(tr("Výchozí aplikace pro soubory…"), this,
+                            &MainWindow::showDefaultAppsDialog)
+        ->setMenuRole(QAction::NoRole);
+#endif
+
     updateConfirmationActionState();
 
     // ── Nápověda ──────────────────────────────────────────────────────────────
@@ -1600,6 +1609,36 @@ void MainWindow::setupMenu(const QList<QAction *> &panelToggles)
         }
     });
 }
+
+#ifdef Q_OS_MACOS
+void MainWindow::showDefaultAppsDialog()
+{
+    using Group = DefaultAppsDialog::Group;
+    // Jen typy, které aplikace právě zpracovává — ostatní by po poklepání neotevřela.
+    QList<Group> groups;
+    if (m_settingsManager->enableImages()) {
+        groups.append(Group{tr("Obrázky"), {
+            {tr("JPEG"), {"jpg", "jpeg"}}, {tr("PNG"), {"png"}}, {tr("HEIC"), {"heic", "heif"}},
+            {tr("GIF"), {"gif"}}, {tr("WebP"), {"webp"}}, {tr("TIFF"), {"tif", "tiff"}},
+            {tr("BMP"), {"bmp"}}, {tr("SVG"), {"svg"}}}});
+    }
+    if (m_settingsManager->enableVideos()) {
+        groups.append(Group{tr("Videa"), {
+            {tr("MP4"), {"mp4", "m4v"}}, {tr("MOV"), {"mov"}}, {tr("MKV"), {"mkv"}},
+            {tr("AVI"), {"avi"}}, {tr("WebM"), {"webm"}}, {tr("WMV"), {"wmv"}},
+            {tr("MPEG"), {"mpg", "mpeg"}}}});
+    }
+    if (m_settingsManager->enablePdfProcessing()) {
+        groups.append(Group{tr("Dokumenty"), {{tr("PDF"), {"pdf"}}}});
+    }
+    const bool allShown = groups.size() == 3;
+    DefaultAppsDialog dialog(systemDefaultApps(), groups,
+        allShown ? QString()
+                 : tr("Další typy se tu objeví, až v nabídce Nastavení zapnete jejich zpracování."),
+        this);
+    dialog.exec();
+}
+#endif
 
 // ── Cache náhledů ─────────────────────────────────────────────────────────────
 

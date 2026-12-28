@@ -14,8 +14,11 @@ A fast, no-nonsense image, video and document viewer written in C++20 / Qt6 for 
 ## Features
 
 - Browse files in a folder — JPG, PNG, GIF, BMP, WEBP, TIFF, SVG and other formats
-  provided by the installed Qt image plugins; HEIC and HEIF only where the platform
-  provides them
+  provided by the installed Qt image plugins; HEIC and HEIF use the system
+  decoder (Windows needs HEIF Image Extension and HEVC Video Extensions from the
+  Microsoft Store)
+- **Default app for files** (macOS) — choose in Settings which file types open in
+  PictureViewer when double-clicked
 - **Animated GIFs** played through QMovie
 - **Documents** — Word, Excel and PowerPoint (Quick Look on macOS; on Windows
   rendered through an installed Microsoft Office, only after you press the preview
